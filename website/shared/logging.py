@@ -1,0 +1,197 @@
+"""Structured JSON logging, trace context and PII masking (B0-4).
+
+One JSON object per line on stdout: ts, level, service, logger, msg, trace_id,
+request_id plus any `extra` fields. Trace ids travel as W3C `traceparent` (HTTP and
+AMQP headers) and are held in a ContextVar so every log line carries them.
+"""
+import contextvars
+import json
+import logging
+import re
+import secrets
+import sys
+import time
+from datetime import datetime, timezone
+
+_TRACE: contextvars.ContextVar[str | None] = contextvars.ContextVar("trace_id", default=None)
+_REQUEST: contextvars.ContextVar[str | None] = contextvars.ContextVar("request_id", default=None)
+
+TRACEPARENT_RE = re.compile(r"^00-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$")
+REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+
+
+# ---- trace context ------------------------------------------------------------
+def set_context(trace_id: str | None, request_id: str | None):
+    return _TRACE.set(trace_id), _REQUEST.set(request_id)
+
+
+def reset_context(tokens) -> None:
+    _TRACE.reset(tokens[0])
+    _REQUEST.reset(tokens[1])
+
+
+def get_trace_id() -> str | None:
+    return _TRACE.get()
+
+
+def get_request_id() -> str | None:
+    return _REQUEST.get()
+
+
+def parse_traceparent(value) -> tuple[str, str, str] | None:
+    """Return (trace_id, span_id, flags) for a valid traceparent, else None."""
+    if isinstance(value, bytes):
+        value = value.decode("latin-1")
+    if not isinstance(value, str):
+        return None
+    m = TRACEPARENT_RE.match(value.strip().lower())
+    if not m or m.group(1) == "0" * 32 or m.group(2) == "0" * 16:
+        return None
+    return m.group(1), m.group(2), m.group(3)
+
+
+def build_traceparent(trace_id: str, flags: str = "01") -> str:
+    """New span id, same trace id."""
+    return f"00-{trace_id}-{secrets.token_hex(8)}-{flags}"
+
+
+def current_traceparent() -> str | None:
+    tid = get_trace_id()
+    return build_traceparent(tid) if tid else None
+
+
+def outgoing_headers() -> dict[str, str]:
+    """traceparent + X-Request-ID for an outgoing HTTP call (empty without a trace)."""
+    tp, rid = current_traceparent(), get_request_id()
+    h = {}
+    if tp:
+        h["traceparent"] = tp
+    if rid:
+        h["X-Request-ID"] = rid
+    return h
+
+
+def context_from(traceparent, request_id):
+    """Resolve (trace_id, request_id) from raw inputs; starts a new trace if invalid."""
+    parsed = parse_traceparent(traceparent)
+    trace_id = parsed[0] if parsed else secrets.token_hex(16)
+    if isinstance(request_id, bytes):
+        request_id = request_id.decode("latin-1")
+    rid = request_id if isinstance(request_id, str) and REQUEST_ID_RE.match(request_id) else trace_id
+    return trace_id, rid
+
+
+def set_context_from_headers(headers) -> object:
+    """For AMQP consumers: headers may hold bytes. Returns tokens for reset_context."""
+    headers = headers or {}
+    return set_context(*context_from(headers.get("traceparent"), headers.get("x-request-id")))
+
+
+# ---- PII masking --------------------------------------------------------------
+_EMAIL = re.compile(r"([A-Za-z0-9._%+-])[A-Za-z0-9._%+-]*(@[A-Za-z0-9.-]+\.[A-Za-z]{2,})")
+_MOBILE = re.compile(r"(?<![\w+])(?:\+63|0)9\d{9}(?!\d)")
+_SENSITIVE_KEY = re.compile(
+    r"pass(word|wd)?|token|secret|authorization|signature|licen[cs]e|card|cvv", re.I)
+
+
+def _mask_mobile(m: re.Match) -> str:
+    return "*" * (len(m.group(0)) - 4) + m.group(0)[-4:]
+
+
+def _mask_str(s: str) -> str:
+    return _MOBILE.sub(_mask_mobile, _EMAIL.sub(r"\1***\2", s))
+
+
+def mask(obj):
+    """Return a copy of obj with PII masked (strings, dicts, lists, tuples)."""
+    if isinstance(obj, str):
+        return _mask_str(obj)
+    if isinstance(obj, dict):
+        return {k: ("***" if isinstance(k, str) and _SENSITIVE_KEY.search(k) else mask(v))
+                for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [mask(v) for v in obj]
+    return obj
+
+
+_STD = set(vars(logging.LogRecord("", 0, "", 0, "", (), None))) | {"message", "asctime", "taskName"}
+
+
+class MaskFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        record.msg = mask(record.getMessage())
+        record.args = None
+        for k in [k for k in record.__dict__ if k not in _STD]:
+            v = record.__dict__[k]
+            record.__dict__[k] = "***" if _SENSITIVE_KEY.search(k) else mask(v)
+        return True
+
+
+class JsonFormatter(logging.Formatter):
+    def __init__(self, service: str):
+        super().__init__()
+        self.service = service
+
+    def format(self, record: logging.LogRecord) -> str:
+        out = {
+            "ts": datetime.fromtimestamp(record.created, timezone.utc).isoformat(timespec="milliseconds"),
+            "level": record.levelname,
+            "service": self.service,
+            "logger": record.name,
+            "msg": record.getMessage(),
+            "trace_id": get_trace_id(),
+            "request_id": get_request_id(),
+        }
+        for k, v in record.__dict__.items():
+            if k not in _STD and k not in out:
+                out[k] = v
+        if record.exc_info:
+            out["exc"] = mask(self.formatException(record.exc_info))
+        return json.dumps(out, default=str)
+
+
+def setup_logging(service: str, level: int = logging.INFO) -> None:
+    handler = logging.StreamHandler(sys.stdout)
+    handler.setFormatter(JsonFormatter(service))
+    handler.addFilter(MaskFilter())
+    root = logging.getLogger()
+    root.handlers[:] = [handler]
+    root.setLevel(level)
+    for name in ("uvicorn", "uvicorn.error", "uvicorn.access"):
+        lg = logging.getLogger(name)
+        lg.handlers[:] = []
+        lg.propagate = True
+    # aio_pika/aiormq are chatty at DEBUG only; keep defaults.
+
+
+# ---- ASGI middleware ----------------------------------------------------------
+class TraceLogMiddleware:
+    """Pure ASGI: sets the trace context and logs one INFO line per request."""
+
+    def __init__(self, app, skip_paths=("/health",)):
+        self.app = app
+        self.skip = set(skip_paths)
+        self.log = logging.getLogger("access")
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        hdrs = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope.get("headers", [])}
+        tokens = set_context(*context_from(hdrs.get("traceparent"), hdrs.get("x-request-id")))
+        status = {"code": 500}
+        t0 = time.perf_counter()
+
+        async def send_wrapper(message):
+            if message["type"] == "http.response.start":
+                status["code"] = message["status"]
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_wrapper)
+        finally:
+            if scope.get("path") not in self.skip:
+                self.log.info("request", extra={
+                    "method": scope.get("method"), "path": scope.get("path"),
+                    "status": status["code"],
+                    "duration_ms": round((time.perf_counter() - t0) * 1000, 2)})
+            reset_context(tokens)

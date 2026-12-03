@@ -1,0 +1,98 @@
+"""B0-3 database security: per-service least-privilege roles, forced RLS on every table,
+customer-scoped reservations policy, POC integrity constraints intact.
+Runs psql inside the postgres container as each service role (password from .env)."""
+import subprocess
+
+import pytest
+from helpers import ENV, POC, psql
+
+SCHEMAS = ("booking", "billing", "notification")
+ROLE_ENV = {"booking_svc": "BOOKING_DB_PASSWORD", "billing_svc": "BILLING_DB_PASSWORD",
+            "notification_svc": "NOTIFICATION_DB_PASSWORD"}
+
+
+def as_role(role: str, sql: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["docker", "compose", "exec", "-T", "-e", f"PGPASSWORD={ENV[ROLE_ENV[role]]}", "postgres",
+         "psql", "-h", "localhost", "-U", role, "-d", ENV["POSTGRES_DB"], "-v", "ON_ERROR_STOP=1",
+         "-tAc", sql],
+        cwd=POC, capture_output=True, text=True)
+
+
+def ok(role, sql) -> str:
+    r = as_role(role, sql)
+    assert r.returncode == 0, r.stderr
+    return r.stdout.strip()
+
+
+def denied(role, sql):
+    r = as_role(role, sql)
+    assert r.returncode != 0 and "permission denied" in r.stderr, (r.stdout, r.stderr)
+
+
+def test_rls_enabled_and_forced_on_every_table():
+    rows = psql("""SELECT n.nspname || '.' || c.relname || ':' || c.relrowsecurity || ':' || c.relforcerowsecurity
+                   FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                   WHERE c.relkind = 'r' AND n.nspname IN ('booking','billing','notification')
+                   ORDER BY 1""").splitlines()
+    assert len(rows) == 13, rows   # booking 5, billing 4, notification 4
+    assert all(r.endswith(":true:true") for r in rows), rows
+
+
+def test_service_roles_are_not_privileged():
+    out = psql("""SELECT string_agg(rolname || ':' || rolsuper || rolcreaterole || rolcreatedb || rolbypassrls, ',' ORDER BY rolname)
+                  FROM pg_roles WHERE rolname LIKE '%\\_svc'""")
+    assert out == "billing_svc:falsefalsefalsefalse,booking_svc:falsefalsefalsefalse,notification_svc:falsefalsefalsefalse"
+
+
+@pytest.mark.parametrize("role,other", [("booking_svc", "billing.invoices"),
+                                        ("booking_svc", "notification.deliveries"),
+                                        ("billing_svc", "booking.reservations"),
+                                        ("notification_svc", "billing.payments")])
+def test_service_cannot_read_other_schemas(role, other):
+    denied(role, f"SELECT count(*) FROM {other}")
+
+
+@pytest.mark.parametrize("role,sql", [
+    ("booking_svc", "DELETE FROM booking.reservations WHERE false"),
+    ("booking_svc", "TRUNCATE booking.idempotency_keys"),
+    ("booking_svc", "CREATE TABLE booking.evil (id int)"),
+    ("booking_svc", "CREATE TABLE public.evil (id int)"),
+    ("booking_svc", "ALTER TABLE booking.reservations DROP CONSTRAINT no_double_booking"),
+    ("booking_svc", "UPDATE booking.audit_log SET action = 'x' WHERE false"),
+    ("billing_svc", "UPDATE billing.payments SET amount = 0 WHERE false"),
+    ("billing_svc", "DELETE FROM billing.payments WHERE false"),
+    ("billing_svc", "ALTER TABLE billing.payments DROP CONSTRAINT payments_gateway_ref_key"),
+    ("notification_svc", "DELETE FROM notification.failures WHERE false"),
+])
+def test_service_cannot_delete_truncate_or_change_schema(role, sql):
+    r = as_role(role, sql)
+    assert r.returncode != 0 and ("permission denied" in r.stderr or "must be owner" in r.stderr), r.stderr
+
+
+def test_service_cannot_disable_rls():
+    r = as_role("booking_svc", "ALTER TABLE booking.reservations DISABLE ROW LEVEL SECURITY")
+    assert r.returncode != 0 and "must be owner" in r.stderr
+
+
+def test_customer_scope_policy_limits_reservations():
+    total = int(ok("booking_svc", "SELECT count(*) FROM booking.reservations"))
+    assert total > 0
+    seed = ok("booking_svc", "SELECT customer_id FROM booking.reservations WHERE customer_id LIKE 'seed-%' LIMIT 1")
+    scoped = ok("booking_svc", f"BEGIN; SET LOCAL app.customer_id = '{seed}'; "
+                               "SELECT count(*) FROM booking.reservations; COMMIT;").splitlines()
+    assert "1" in scoped, scoped          # only that customer's row(s)
+    other = ok("booking_svc", "BEGIN; SET LOCAL app.customer_id = 'nobody-xyz'; "
+                              "SELECT count(*) FROM booking.reservations; COMMIT;").splitlines()
+    assert "0" in other, other
+    # Writing a row for another customer while scoped is refused by WITH CHECK.
+    r = as_role("booking_svc", "BEGIN; SET LOCAL app.customer_id = 'cust-a'; "
+                "INSERT INTO booking.reservations (vehicle_id, customer_id, start_at, end_at, amount) "
+                "VALUES (1, 'cust-b', '2099-01-01', '2099-01-02', 1); ROLLBACK;")
+    assert r.returncode != 0 and "row-level security" in r.stderr, r.stderr
+
+
+def test_integrity_constraints_still_there():
+    out = psql("""SELECT string_agg(conname || ':' || contype::text, ',' ORDER BY conname) FROM pg_constraint
+                  WHERE conname IN ('no_double_booking', 'payments_gateway_ref_key', 'invoices_reservation_id_key')""")
+    assert out == "invoices_reservation_id_key:u,no_double_booking:x,payments_gateway_ref_key:u"

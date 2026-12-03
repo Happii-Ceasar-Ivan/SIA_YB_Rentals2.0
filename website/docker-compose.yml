@@ -1,0 +1,131 @@
+name: yb-website
+# All secret values come from the git-ignored .env next to this file (see .env.example).
+# Only the gateway (:8080) is the public entry. The other host ports are bound to
+# 127.0.0.1 for local dev and the POC test suite only (they call services directly).
+
+x-app: &app
+  build: .
+  image: yb-website-app:latest
+  environment: &appenv
+    REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+    AMQP_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:5672/
+  depends_on: &appdeps
+    migrate: { condition: service_completed_successfully }
+    redis: { condition: service_healthy }
+    rabbitmq: { condition: service_healthy }
+  healthcheck: &hc
+    test: ["CMD", "python", "-c", "import urllib.request,os;urllib.request.urlopen('http://localhost:'+os.environ['PORT']+'/health')"]
+    interval: 5s
+    timeout: 3s
+    retries: 20
+  restart: unless-stopped
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    ports: ["127.0.0.1:5432:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  migrate:
+    image: yb-website-app:latest
+    build: .
+    command: python -m db.migrate
+    environment:
+      MIGRATE_DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      BOOKING_DB_PASSWORD: ${BOOKING_DB_PASSWORD}
+      BILLING_DB_PASSWORD: ${BILLING_DB_PASSWORD}
+      NOTIFICATION_DB_PASSWORD: ${NOTIFICATION_DB_PASSWORD}
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: "no"
+
+  redis:
+    image: redis:7-alpine
+    command: ["sh", "-c", "exec redis-server --requirepass \"$$REDIS_PASSWORD\""]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      REDISCLI_AUTH: ${REDIS_PASSWORD}
+    ports: ["127.0.0.1:6379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
+    ports: ["127.0.0.1:5672:5672", "127.0.0.1:15672:15672"]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+
+  gateway:
+    <<: *app
+    command: uvicorn gateway.main:app --host 0.0.0.0 --port 8080 --no-server-header
+    ports: ["8080:8080"]
+    environment:
+      PORT: "8080"
+      SITE_ORIGIN: ${SITE_ORIGIN}
+      BOOKING_URL: http://booking:8001
+      BILLING_URL: http://billing:8002
+    depends_on:
+      booking: { condition: service_healthy }
+      billing: { condition: service_healthy }
+
+  booking:
+    <<: *app
+    command: uvicorn booking.main:app --host 0.0.0.0 --port 8001 --no-access-log --no-server-header --workers ${BOOKING_WORKERS:-1}
+    ports: ["127.0.0.1:8001:8001"]
+    environment:
+      <<: *appenv
+      PORT: "8001"
+      DATABASE_URL: postgresql://booking_svc:${BOOKING_DB_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      BILLING_URL: http://billing:8002
+
+  billing:
+    <<: *app
+    command: uvicorn billing.main:app --host 0.0.0.0 --port 8002 --no-server-header
+    ports: ["127.0.0.1:8002:8002"]
+    environment:
+      <<: *appenv
+      PORT: "8002"
+      DATABASE_URL: postgresql://billing_svc:${BILLING_DB_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET}
+
+  mock-gateway:
+    <<: *app
+    command: uvicorn mock_gateway.main:app --host 0.0.0.0 --port 8003 --no-server-header
+    ports: ["127.0.0.1:8003:8003"]
+    environment:
+      PORT: "8003"
+      BILLING_WEBHOOK_URL: http://billing:8002/v1/webhooks/payments
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET}
+    depends_on:
+      billing: { condition: service_healthy }
+
+  notification:
+    <<: *app
+    command: uvicorn notification.main:app --host 0.0.0.0 --port 8004 --no-server-header
+    ports: ["127.0.0.1:8004:8004"]
+    environment:
+      <<: *appenv
+      PORT: "8004"
+      DATABASE_URL: postgresql://notification_svc:${NOTIFICATION_DB_PASSWORD}@postgres:5432/${POSTGRES_DB}
+
+volumes:
+  pgdata:

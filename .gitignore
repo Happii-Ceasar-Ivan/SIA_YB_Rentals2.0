@@ -1,0 +1,15 @@
+# Kept out of the repo (local only)
+/.impeccable/
+/docs/
+/poc/
+/YB_RENTALS/
+/.claude/
+
+# Secrets, caches, environments
+.env
+.env.*
+!.env.example
+.cache/
+.venv/
+__pycache__/
+*.pyc
