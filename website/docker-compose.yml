@@ -45,6 +45,7 @@ services:
       BOOKING_DB_PASSWORD: ${BOOKING_DB_PASSWORD}
       BILLING_DB_PASSWORD: ${BILLING_DB_PASSWORD}
       NOTIFICATION_DB_PASSWORD: ${NOTIFICATION_DB_PASSWORD}
+      CUSTOMER_DB_PASSWORD: ${CUSTOMER_DB_PASSWORD}
     depends_on:
       postgres: { condition: service_healthy }
     restart: "no"
@@ -83,9 +84,12 @@ services:
       SITE_ORIGIN: ${SITE_ORIGIN}
       BOOKING_URL: http://booking:8001
       BILLING_URL: http://billing:8002
+      CUSTOMER_URL: http://customer:8005
+      JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
     depends_on:
       booking: { condition: service_healthy }
       billing: { condition: service_healthy }
+      customer: { condition: service_healthy }
 
   booking:
     <<: *app
@@ -127,5 +131,53 @@ services:
       PORT: "8004"
       DATABASE_URL: postgresql://notification_svc:${NOTIFICATION_DB_PASSWORD}@postgres:5432/${POSTGRES_DB}
 
+  customer:
+    <<: *app
+    command: uvicorn customer.main:app --host 0.0.0.0 --port 8005 --no-server-header
+    ports: ["127.0.0.1:8005:8005"]
+    environment:
+      <<: *appenv
+      PORT: "8005"
+      DATABASE_URL: postgresql://customer_svc:${CUSTOMER_DB_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      JWT_PRIVATE_KEY: ${JWT_PRIVATE_KEY}
+      JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
+      FIELD_ENC_KEY: ${FIELD_ENC_KEY}
+      FIELD_ENC_KEY_ID: ${FIELD_ENC_KEY_ID}
+      BLIND_INDEX_KEY: ${BLIND_INDEX_KEY}
+      SITE_ORIGIN: ${SITE_ORIGIN}
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+      MAIL_FROM: no-reply@ybrental.example
+      MINIO_ENDPOINT: minio:9000
+      MINIO_PUBLIC_ENDPOINT: ${MINIO_PUBLIC_ENDPOINT}
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
+      MINIO_BUCKET: licences
+    depends_on:
+      <<: *appdeps
+      minio: { condition: service_started }
+      mailpit: { condition: service_started }
+
+  # D-08: private object store for licence images. The S3 API port is reachable from
+  # the browser on localhost only (presigned uploads); the console is 127.0.0.1 only.
+  # Image: Chainguard's MinIO build from upstream source (minio/minio is no longer
+  # published). Pinned by digest; runs as non-root uid 65532. It has no shell or mc,
+  # so there is no healthcheck: the customer service retries until MinIO answers.
+  minio:
+    image: cgr.dev/chainguard/minio@sha256:33c0bd052ced5ed23feb802e08c43dc241129ceeccec4182be87fdfb7cccfcf7
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+    ports: ["127.0.0.1:9000:9000", "127.0.0.1:9001:9001"]
+    volumes:
+      - miniodata:/data
+
+  # D-09 (dev): catches every email the services send; web UI on 127.0.0.1:8025.
+  mailpit:
+    image: axllent/mailpit:v1.21.8
+    ports: ["127.0.0.1:8025:8025"]
+
 volumes:
   pgdata:
+  miniodata:

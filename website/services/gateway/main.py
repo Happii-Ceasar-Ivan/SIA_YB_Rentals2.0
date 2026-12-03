@@ -10,7 +10,16 @@ Security model:
   * CORS for SITE_ORIGIN only ("*" is refused at startup).
   * Trace: accepts a valid W3C `traceparent` (else starts a new trace) and a safe
     `X-Request-ID` (else uses the trace id). Both are echoed on the response.
+  * Auth (B1-2, deny by default): every route declares who may call it. Protected
+    routes need `Authorization: Bearer <access JWT>`, verified here with the Ed25519
+    PUBLIC key only (EdDSA, aud yb-api, iss yb-customer, exp required). Missing/bad
+    token -> 401, wrong role -> 403. The gateway then sets X-User-Id, X-User-Role,
+    X-User-Branch and X-Client-IP itself; client-sent copies are never forwarded
+    because only allowlisted headers pass. Services re-check roles (shared.authz).
+  * Cookies are forwarded only to the auth routes that need them (yb_refresh, yb_csrf
+    and X-CSRF-Token), and Set-Cookie is returned only from the auth routes.
 """
+import base64
 import logging
 import os
 import re
@@ -19,27 +28,59 @@ import time
 from contextlib import asynccontextmanager
 
 import httpx
+import jwt
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
+from shared.authz import ROLES
 from shared.logging import reset_context, set_context, setup_logging
 
 setup_logging("gateway")
 access_log = logging.getLogger("access")
 
 UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
-# (method, raw path regex, upstream service, upstream path template)
+PUBLIC = None                                   # no token needed
+ANY = frozenset(ROLES)                          # any signed-in user
+OWNER_OR_STAFF = frozenset({"customer", "branch_staff", "fleet_admin", "owner_admin"})
+CUSTOMER = frozenset({"customer"})
+DESK = frozenset({"branch_staff"})
+# Per-route options: "cookies" forwards yb_refresh/yb_csrf + X-CSRF-Token;
+# "set_cookies" returns Set-Cookie; "bearer" forwards Authorization (MFA setup token).
+# (method, raw path regex, upstream service, upstream path template, allowed roles, options)
 ROUTES = [
-    ("GET", re.compile(r"^/api/v1/vehicles/availability$"), "booking", "/v1/vehicles/availability"),
-    ("POST", re.compile(r"^/api/v1/reservations$"), "booking", "/v1/reservations"),
-    ("GET", re.compile(rf"^/api/v1/reservations/(?P<id>{UUID})$"), "booking", "/v1/reservations/{id}"),
-    ("GET", re.compile(rf"^/api/v1/invoices/(?P<id>{UUID})$"), "billing", "/v1/invoices/{id}"),
+    ("GET", re.compile(r"^/api/v1/vehicles/availability$"), "booking", "/v1/vehicles/availability", PUBLIC, ()),
+    ("POST", re.compile(r"^/api/v1/reservations$"), "booking", "/v1/reservations", CUSTOMER, ()),
+    ("GET", re.compile(rf"^/api/v1/reservations/(?P<id>{UUID})$"), "booking", "/v1/reservations/{id}",
+     OWNER_OR_STAFF, ()),
+    ("GET", re.compile(rf"^/api/v1/invoices/(?P<id>{UUID})$"), "billing", "/v1/invoices/{id}", OWNER_OR_STAFF, ()),
     # Payment provider callback; protected by HMAC + gatewayRef in billing.
-    ("POST", re.compile(r"^/api/v1/webhooks/payments$"), "billing", "/v1/webhooks/payments"),
+    ("POST", re.compile(r"^/api/v1/webhooks/payments$"), "billing", "/v1/webhooks/payments", PUBLIC, ()),
+    # B1: customer service
+    ("POST", re.compile(r"^/api/v1/auth/signup$"), "customer", "/v1/auth/signup", PUBLIC, ()),
+    ("POST", re.compile(r"^/api/v1/auth/login$"), "customer", "/v1/auth/login", PUBLIC, ("set_cookies",)),
+    ("POST", re.compile(r"^/api/v1/auth/refresh$"), "customer", "/v1/auth/refresh", PUBLIC,
+     ("cookies", "set_cookies")),
+    ("POST", re.compile(r"^/api/v1/auth/logout$"), "customer", "/v1/auth/logout", PUBLIC,
+     ("cookies", "set_cookies")),
+    ("POST", re.compile(r"^/api/v1/auth/password-reset/request$"), "customer", "/v1/auth/password-reset/request",
+     PUBLIC, ()),
+    ("POST", re.compile(r"^/api/v1/auth/password-reset/confirm$"), "customer", "/v1/auth/password-reset/confirm",
+     PUBLIC, ()),
+    ("POST", re.compile(r"^/api/v1/auth/mfa/enroll$"), "customer", "/v1/auth/mfa/enroll", PUBLIC, ("bearer",)),
+    ("POST", re.compile(r"^/api/v1/auth/mfa/confirm$"), "customer", "/v1/auth/mfa/confirm", PUBLIC,
+     ("bearer", "set_cookies")),
+    ("GET", re.compile(r"^/api/v1/me$"), "customer", "/v1/me", ANY, ()),
+    ("POST", re.compile(r"^/api/v1/uploads/presigned-url$"), "customer", "/v1/uploads/presigned-url", CUSTOMER, ()),
+    ("POST", re.compile(r"^/api/v1/licences$"), "customer", "/v1/licences", CUSTOMER, ()),
+    ("GET", re.compile(rf"^/api/v1/licences/(?P<id>{UUID})$"), "customer", "/v1/licences/{id}", OWNER_OR_STAFF, ()),
+    ("POST", re.compile(rf"^/api/v1/licences/(?P<id>{UUID})/verify$"), "customer", "/v1/licences/{id}/verify",
+     DESK, ()),
 ]
+SESSION_COOKIES = ("yb_refresh", "yb_csrf")
 FORWARD_HEADERS = {"content-type", "accept", "idempotency-key", "x-signature"}
-RETURN_HEADERS = {"content-type", "idempotent-replay", "location"}
+RETURN_HEADERS = {"content-type", "idempotent-replay", "location", "retry-after"}
 TRACEPARENT_RE = re.compile(r"^00-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$")
 REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 MAX_BODY = int(os.environ.get("GATEWAY_MAX_BODY_BYTES", "65536"))
@@ -56,6 +97,34 @@ if SITE_ORIGIN == "*" or not SITE_ORIGIN.startswith(("http://", "https://")):
     raise RuntimeError("SITE_ORIGIN must be one explicit http(s) origin, never '*'")
 
 state: dict = {}
+
+
+def _public_key() -> Ed25519PublicKey:
+    v = os.environ["JWT_PUBLIC_KEY"]
+    raw = base64.urlsafe_b64decode(v + "=" * (-len(v) % 4))
+    if len(raw) != 32:
+        raise RuntimeError("JWT_PUBLIC_KEY must be base64url of a raw 32-byte Ed25519 public key")
+    return Ed25519PublicKey.from_public_bytes(raw)
+
+
+JWT_KEY = _public_key()
+
+
+def _claims(request: Request) -> dict | None:
+    """Verified access-token claims, or None (missing, malformed, expired, wrong key/aud)."""
+    auth = request.headers.get("authorization", "")
+    if auth[:7].lower() != "bearer " or len(auth) > 4096:
+        return None
+    try:
+        c = jwt.decode(auth[7:].strip(), JWT_KEY, algorithms=["EdDSA"], audience="yb-api",
+                       issuer="yb-customer", options={"require": ["exp", "iat", "sub", "aud", "iss"]})
+    except jwt.PyJWTError:
+        return None
+    if c.get("role") not in ROLES or not re.fullmatch(UUID, str(c["sub"])):
+        return None
+    if c["role"] == "branch_staff" and not isinstance(c.get("branch"), str):
+        return None
+    return c
 
 
 def problem(status: int, title: str, trace: dict | None = None) -> JSONResponse:
@@ -86,7 +155,8 @@ def _finish(resp: Response, trace: dict | None) -> Response:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    state["upstreams"] = {"booking": os.environ["BOOKING_URL"], "billing": os.environ["BILLING_URL"]}
+    state["upstreams"] = {"booking": os.environ["BOOKING_URL"], "billing": os.environ["BILLING_URL"],
+                          "customer": os.environ["CUSTOMER_URL"]}
     state["http"] = httpx.AsyncClient(timeout=httpx.Timeout(10.0, connect=3.0), follow_redirects=False)
     yield
     await state["http"].aclose()
@@ -120,11 +190,11 @@ async def proxy(request: Request, full_path: str):
 
 async def _proxy(request: Request, trace: dict):
     raw_path = request.scope.get("raw_path", b"").decode("latin-1")
-    route = next(((svc, tmpl, m) for meth, rx, svc, tmpl in ROUTES
+    route = next(((svc, tmpl, m, roles, opts) for meth, rx, svc, tmpl, roles, opts in ROUTES
                   if meth == request.method and (m := rx.match(raw_path))), None)
     if route is None:
         return problem(404, "Not found", trace)
-    svc, tmpl, match = route
+    svc, tmpl, match, roles, opts = route
 
     declared = request.headers.get("content-length")
     if declared and (not declared.isdigit() or int(declared) > MAX_BODY):
@@ -135,7 +205,32 @@ async def _proxy(request: Request, trace: dict):
         if len(body) > MAX_BODY:
             return problem(413, "Request body too large", trace)
 
+    claims = None
+    if roles is not PUBLIC:
+        claims = _claims(request)
+        if claims is None:
+            resp = problem(401, "Unauthorised", trace)
+            resp.headers["WWW-Authenticate"] = "Bearer"
+            return resp
+        if claims["role"] not in roles:
+            return problem(403, "Forbidden", trace)
+
     headers = {k: v for k, v in request.headers.items() if k.lower() in FORWARD_HEADERS}
+    if claims is not None:      # identity set by the gateway only, from the verified token
+        headers["X-User-Id"] = claims["sub"]
+        headers["X-User-Role"] = claims["role"]
+        if claims["role"] == "branch_staff":
+            headers["X-User-Branch"] = claims["branch"]
+    if svc == "customer":
+        headers["X-Client-IP"] = request.client.host if request.client else "unknown"
+    if "cookies" in opts:
+        jar = "; ".join(f"{n}={request.cookies[n]}" for n in SESSION_COOKIES if request.cookies.get(n))
+        if jar:
+            headers["Cookie"] = jar
+        if request.headers.get("x-csrf-token"):
+            headers["X-CSRF-Token"] = request.headers["x-csrf-token"]
+    if "bearer" in opts and request.headers.get("authorization"):
+        headers["Authorization"] = request.headers["authorization"]
     headers["traceparent"] = trace["traceparent"]
     headers["X-Request-ID"] = trace["request_id"]
     url = state["upstreams"][svc] + tmpl.format(**match.groupdict())
@@ -149,6 +244,9 @@ async def _proxy(request: Request, trace: dict):
 
     resp = Response(up.content, status_code=up.status_code,
                     headers={k: v for k, v in up.headers.items() if k.lower() in RETURN_HEADERS})
+    if "set_cookies" in opts:
+        for c in up.headers.get_list("set-cookie"):
+            resp.raw_headers.append((b"set-cookie", c.encode("latin-1")))
     return _finish(resp, trace)
 
 
@@ -158,7 +256,8 @@ app.add_middleware(
     allow_origins=[SITE_ORIGIN],
     allow_credentials=True,
     allow_methods=["GET", "POST"],
-    allow_headers=["Content-Type", "Idempotency-Key", "traceparent", "X-Request-ID"],
+    allow_headers=["Content-Type", "Idempotency-Key", "Authorization", "X-CSRF-Token", "traceparent",
+                   "X-Request-ID"],
     expose_headers=["traceparent", "X-Request-ID", "Idempotent-Replay"],
     max_age=600,
 )

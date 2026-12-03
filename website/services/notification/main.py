@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from typing import Optional
 
 import aio_pika
-from fastapi import FastAPI
+from fastapi import FastAPI, Query
 from pydantic import BaseModel
 
 from shared.common import create_pool
@@ -135,7 +135,7 @@ async def stats():
 
 
 @app.get("/v1/notifications")
-async def notifications(limit: int = 20):
+async def notifications(limit: int = Query(20, ge=1, le=100)):
     async with pool.acquire() as conn:
         rows = await conn.fetch(
             "SELECT id, message_id, routing_key, payload::text AS payload, delivered_at "

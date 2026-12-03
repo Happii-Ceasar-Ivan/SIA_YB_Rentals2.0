@@ -20,6 +20,7 @@ from decimal import Decimal
 from fastapi import FastAPI, Request
 from pydantic import BaseModel, Field, ValidationError
 
+from shared.authz import BadIdentity, can_read, identity
 from shared.common import create_pool, problem
 from shared.events import EventBus
 from shared.logging import TraceLogMiddleware, setup_logging
@@ -33,6 +34,8 @@ state: dict = {}
 class InvoiceIn(BaseModel):
     reservation_id: uuid.UUID
     amount: Decimal = Field(gt=0)
+    customer_id: str | None = Field(default=None, max_length=64)   # B1-4 ownership
+    branch: str | None = Field(default=None, max_length=64)
 
 
 class WebhookIn(BaseModel):
@@ -59,6 +62,11 @@ app = FastAPI(title="YB Billing", lifespan=lifespan)
 app.add_middleware(TraceLogMiddleware)
 
 
+@app.exception_handler(BadIdentity)
+async def bad_identity(request: Request, exc: BadIdentity):
+    return problem(401, "Unauthorised")
+
+
 @app.get("/health")
 async def health():
     return {"status": "ok"}
@@ -74,20 +82,26 @@ async def ping():
 @app.post("/internal/v1/invoices", status_code=201)
 async def create_invoice(body: InvoiceIn):
     row = await state["pool"].fetchrow(
-        """INSERT INTO billing.invoices (reservation_id, amount) VALUES ($1, $2)
+        """INSERT INTO billing.invoices (reservation_id, amount, customer_id, branch) VALUES ($1, $2, $3, $4)
            ON CONFLICT (reservation_id) DO UPDATE SET reservation_id = EXCLUDED.reservation_id
            RETURNING id, reservation_id, amount, status""",
-        body.reservation_id, body.amount)
+        body.reservation_id, body.amount, body.customer_id, body.branch)
     return {"invoice_id": str(row["id"]), "reservation_id": str(row["reservation_id"]),
             "amount": float(row["amount"]), "status": row["status"]}
 
 
 @app.get("/v1/invoices/{invoice_id}")
-async def get_invoice(invoice_id: uuid.UUID):
+async def get_invoice(invoice_id: uuid.UUID, request: Request):
+    ident = identity(request)
     pool = state["pool"]
-    inv = await pool.fetchrow("SELECT * FROM billing.invoices WHERE id = $1", invoice_id)
-    if inv is None:
-        return problem(404, "Invoice not found")
+    async with pool.acquire() as conn:
+        async with conn.transaction():
+            # Customers: RLS limits the read to their own invoices (SET LOCAL app.customer_id).
+            await conn.execute("SELECT set_config('app.customer_id', $1, true)",
+                               ident.user_id if ident.is_customer else "")
+            inv = await conn.fetchrow("SELECT * FROM billing.invoices WHERE id = $1", invoice_id)
+    if inv is None or not can_read(ident, inv["customer_id"], inv["branch"]):
+        return problem(404, "Invoice not found")   # not found and not allowed look the same
     pays = await pool.fetch(
         "SELECT gateway_ref, amount, provider, received_at FROM billing.payments WHERE invoice_id = $1",
         invoice_id)

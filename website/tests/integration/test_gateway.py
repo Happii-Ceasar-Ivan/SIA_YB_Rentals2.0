@@ -7,6 +7,7 @@ import uuid
 
 import httpx
 import pytest
+from auth_helpers import customer, flush_rate_limits
 from helpers import ENV, free_window, new_key, reservation_body, sign, webhook_bytes
 
 GW = "http://localhost:8080"
@@ -102,19 +103,27 @@ def test_body_too_large_413():
     assert r.status_code == 413
 
 
-def test_reservation_and_invoice_through_gateway():
+@pytest.fixture(scope="module")
+def cust():
+    """B1: reservation/invoice routes need a signed-in customer (arrange step only)."""
+    flush_rate_limits()
+    return customer()
+
+
+def test_reservation_and_invoice_through_gateway(cust):
     v, s, e = free_window()
     key = new_key()
+    auth = cust["headers"]
     r = httpx.post(GW + "/api/v1/reservations", json=reservation_body(v, s, e),
-                   headers={"Idempotency-Key": key}, timeout=15)
+                   headers={**auth, "Idempotency-Key": key}, timeout=15)
     assert r.status_code == 201, r.text
     data = r.json()
     assert "x-billing-latency-ms" not in {k.lower() for k in r.headers}  # internal timing not leaked
     again = httpx.post(GW + "/api/v1/reservations", json=reservation_body(v, s, e),
-                       headers={"Idempotency-Key": key}, timeout=15)
+                       headers={**auth, "Idempotency-Key": key}, timeout=15)
     assert again.status_code == 201 and again.headers.get("Idempotent-Replay") == "true"
-    assert httpx.get(f"{GW}/api/v1/reservations/{data['reservation_id']}").status_code == 200
-    inv = httpx.get(f"{GW}/api/v1/invoices/{data['invoice_id']}")
+    assert httpx.get(f"{GW}/api/v1/reservations/{data['reservation_id']}", headers=auth).status_code == 200
+    inv = httpx.get(f"{GW}/api/v1/invoices/{data['invoice_id']}", headers=auth)
     assert inv.status_code == 200 and inv.json()["status"] == "PENDING"
 
 
@@ -139,14 +148,17 @@ def test_sql_injection_in_filters_is_inert(payload):
     assert httpx.get(GW + AVAIL).json()["count"] > 0    # table still there
 
 
-def test_sql_injection_in_reservation_body_is_rejected_or_stored_literally():
+def test_sql_injection_in_reservation_body_is_rejected_or_stored_literally(cust):
     v, s, e = free_window()
+    auth = cust["headers"]
     body = reservation_body(v, s, e, customer="x'); DELETE FROM booking.reservations;--")
-    r = httpx.post(GW + "/api/v1/reservations", json=body, headers={"Idempotency-Key": new_key()}, timeout=15)
+    r = httpx.post(GW + "/api/v1/reservations", json=body, headers={**auth, "Idempotency-Key": new_key()},
+                   timeout=15)
     assert r.status_code == 201
-    got = httpx.get(f"{GW}/api/v1/reservations/{r.json()['reservation_id']}").json()
-    assert got["customer_id"] == body["customer_id"]
+    got = httpx.get(f"{GW}/api/v1/reservations/{r.json()['reservation_id']}", headers=auth).json()
+    # B1 contract change: the owner is the signed-in customer; the body value is ignored.
+    assert got["customer_id"] == cust["user_id"]
     assert httpx.get(GW + AVAIL).json()["count"] > 0
-    bad = httpx.post(GW + "/api/v1/reservations", headers={"Idempotency-Key": new_key()},
+    bad = httpx.post(GW + "/api/v1/reservations", headers={**auth, "Idempotency-Key": new_key()},
                      json={**body, "vehicle_id": "1 OR 1=1"})
     assert bad.status_code == 422

@@ -94,11 +94,22 @@ _SENSITIVE_KEY = re.compile(
     r"pass(word|wd)?|token|secret|authorization|signature|licen[cs]e|card|cvv", re.I)
 
 
+_KV_SECRET = re.compile(
+    r"(?i)\b(pass(?:word|wd)?|token|secret|authorization|signature|api[_-]?key)\b(\s*[=:]\s*)(\S+)")
+
+
 def _mask_mobile(m: re.Match) -> str:
     return "*" * (len(m.group(0)) - 4) + m.group(0)[-4:]
 
 
+# B1: bearer values and anything JWT-shaped are masked wherever they appear.
+_BEARER = re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]+")
+_JWT = re.compile(r"\beyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*")
+
+
 def _mask_str(s: str) -> str:
+    s = _JWT.sub("***", _BEARER.sub("Bearer ***", s))
+    s = _KV_SECRET.sub(r"\1\2***", s)
     return _MOBILE.sub(_mask_mobile, _EMAIL.sub(r"\1***\2", s))
 
 
@@ -106,6 +117,8 @@ def mask(obj):
     """Return a copy of obj with PII masked (strings, dicts, lists, tuples)."""
     if isinstance(obj, str):
         return _mask_str(obj)
+    if isinstance(obj, BaseException):
+        return _mask_str(str(obj))
     if isinstance(obj, dict):
         return {k: ("***" if isinstance(k, str) and _SENSITIVE_KEY.search(k) else mask(v))
                 for k, v in obj.items()}
@@ -121,6 +134,14 @@ class MaskFilter(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
         record.msg = mask(record.getMessage())
         record.args = None
+        # Mask every text path that can carry exception/stack text, so any formatter
+        # that reuses record.exc_text / stack_info sees only masked text.
+        if record.exc_info and record.exc_info[0] is not None and not record.exc_text:
+            record.exc_text = logging.Formatter().formatException(record.exc_info)
+        if record.exc_text:
+            record.exc_text = _mask_str(record.exc_text)
+        if record.stack_info:
+            record.stack_info = _mask_str(record.stack_info)
         for k in [k for k in record.__dict__ if k not in _STD]:
             v = record.__dict__[k]
             record.__dict__[k] = "***" if _SENSITIVE_KEY.search(k) else mask(v)
@@ -145,8 +166,12 @@ class JsonFormatter(logging.Formatter):
         for k, v in record.__dict__.items():
             if k not in _STD and k not in out:
                 out[k] = v
-        if record.exc_info:
+        if record.exc_text:
+            out["exc"] = mask(record.exc_text)
+        elif record.exc_info:
             out["exc"] = mask(self.formatException(record.exc_info))
+        if record.stack_info:
+            out["stack"] = mask(record.stack_info)
         return json.dumps(out, default=str)
 
 

@@ -7,6 +7,7 @@ import time
 
 import httpx
 
+from auth_helpers import customer, flush_rate_limits
 from helpers import POC, free_window, new_key, reservation_body
 from shared.logging import mask
 
@@ -34,8 +35,10 @@ def _trace_services(trace_id: str) -> set[str]:
 def test_trace_id_reaches_gateway_booking_notification():
     trace_id = secrets.token_hex(16)
     v, s, e = free_window()
+    flush_rate_limits()
+    cust = customer()     # B1: booking through the gateway needs a signed-in customer
     r = httpx.post(f"{GATEWAY_PUBLIC}/api/v1/reservations", json=reservation_body(v, s, e),
-                   headers={"traceparent": f"00-{trace_id}-{secrets.token_hex(8)}-01",
+                   headers={**cust["headers"], "traceparent": f"00-{trace_id}-{secrets.token_hex(8)}-01",
                             "Idempotency-Key": new_key()}, timeout=10)
     assert r.status_code == 201, r.text
     deadline, seen = time.time() + 10, set()
