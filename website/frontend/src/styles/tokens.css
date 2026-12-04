@@ -1,0 +1,108 @@
+/* Design tokens. Source of truth: website/frontend/DESIGN.md (frontmatter).
+   Naming: colours keep their DESIGN.md names; spacing sN -> --s-N;
+   radius name -> --r-name; typography role -> --type-<role>-*.
+   Change DESIGN.md first, then this file. */
+:root {
+  /* Colors */
+  --asphalt: #15181c;
+  --asphalt-panel: #22262b;
+  --seam: #3a3f46;
+  --pylon-face: #f4f4f1;
+  --pylon-face-shade: #e6e7e2;
+  --white: #ffffff;
+  --ink: #15181c;
+  --ink-muted: #4b525a;
+  --control-edge: #7a8078;
+  --hairline-light: #cfd2cb;
+  --on-dark: #f4f4f1;
+  --on-dark-muted: #b9bfc6;
+  --sodium-amber: #ffb000;
+  --amber-unlit: #8d939a;
+  --signal-red: #d7261e;
+  --signal-red-press: #b31c15;
+  --lane-green: #17703d;
+  --lane-green-lit: #3ccf7d;
+  --problem-ground: #fbe7e5;
+  --problem-ink: #8f1712;
+  --board-rule: #2c3137;
+  --tyre: #0d0f12;
+  --glass: #2f353c;
+
+  /* Focus ring (The Two Rings Rule): Ink on light; dark surfaces switch it with .on-dark */
+  --focus-ring: var(--ink);
+
+  /* Car drawings: defaults for dark surfaces; .on-light switches them */
+  --car-body: var(--pylon-face);
+  --car-sill: var(--on-dark-muted);
+  --car-glass: var(--glass);
+  --car-stroke: none;
+
+  /* Type (font families are set by next/font in layout.tsx) */
+  --font-sign: var(--font-barlow-condensed), "Arial Narrow", sans-serif;
+  --font-body: var(--font-public-sans), system-ui, sans-serif;
+  --type-numeral-display-size: 2.9rem;
+  --type-headline-size: clamp(2.2rem, 1.6rem + 2vw, 3rem);
+  --type-title-size: 1.5rem;
+  --type-button-label-size: 1.3rem;
+  --type-sign-label-size: 1.05rem;
+  --type-field-label-size: 0.8rem;
+  --type-body-size: 1.0625rem;
+  --type-body-app-size: 0.95rem;
+  --type-small-size: 0.85rem;
+
+  /* Radius */
+  --r-tag: 3px;
+  --r-control: 4px;
+  --r-panel: 6px;
+  --r-plate: 8px;
+
+  /* Spacing */
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 24px;
+  --s-6: 32px;
+  --s-7: 48px;
+  --s-8: 64px;
+  --s-9: 96px;
+  --s-10: 128px;
+
+  /* Layout. --nav / --gut / --padt / --padb are the taste-skill rhythm tokens
+     set to this site's values (DESIGN.md "Layout"). */
+  --gantry-h: 64px;
+  --nav: var(--gantry-h);
+  --container: 1240px;
+  --gut: 48px;
+  --padt: 64px;
+  --padb: 64px;
+  --target-min: 44px;
+
+  /* Elevation (DESIGN.md "Elevation & Depth") */
+  --shadow-button: 0 2px 6px rgb(21 24 28 / 0.25);
+  --shadow-plate: 0 0 0 1px var(--lane-green), 0 6px 14px rgb(21 24 28 / 0.18);
+
+  /* Motion */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --lit-step: 90ms;
+}
+
+@media (max-width: 960px) {
+  :root {
+    --gut: 16px;
+    --padt: 48px;
+    --padb: 48px;
+  }
+}
+
+.on-dark {
+  --focus-ring: var(--sodium-amber);
+  color: var(--on-dark);
+}
+
+.on-light {
+  --car-body: var(--white);
+  --car-sill: var(--ink-muted);
+  --car-glass: var(--ink-muted);
+  --car-stroke: var(--ink);
+}

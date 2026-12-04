@@ -1,0 +1,1617 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>YB Rental proposal, cars</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Public+Sans:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --asphalt: #15181c;
+        --asphalt-2: #22262b;
+        --seam: #3a3f46;
+        --face: #f4f4f1;
+        --face-2: #e6e7e2;
+        --ink: #15181c;
+        --ink-2: #4b525a;
+        --amber: #ffb000;
+        --amber-dim: #8d939a;
+        --red: #d7261e;
+        --red-press: #b31c15;
+        --green: #17703d;
+        --on-dark: #f4f4f1;
+        --on-dark-2: #b9bfc6;
+        --sign: "Barlow Condensed", "Arial Narrow", sans-serif;
+        --body: "Public Sans", system-ui, sans-serif;
+        font: 17px/1.5 var(--body);
+        color: var(--ink);
+        background: var(--face-2);
+        font-variant-numeric: tabular-nums;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+      }
+      ::selection {
+        background: var(--amber);
+        color: var(--asphalt);
+      }
+      :focus-visible {
+        outline: 3px solid var(--amber);
+        outline-offset: 2px;
+      }
+      a {
+        color: inherit;
+        text-underline-offset: 3px;
+      }
+
+      /* ---------- gantry nav ---------- */
+      .gantry {
+        background: var(--asphalt);
+        color: var(--on-dark);
+        display: flex;
+        align-items: center;
+        gap: 2rem;
+        padding: 0 2rem;
+        height: 64px;
+        border-bottom: 4px solid var(--amber);
+      }
+      .brand {
+        font: 700 1.6rem/1 var(--sign);
+        letter-spacing: 0.02em;
+        text-transform: uppercase;
+        display: flex;
+        align-items: baseline;
+        gap: 0.5rem;
+      }
+      .brand b {
+        background: var(--amber);
+        color: var(--asphalt);
+        padding: 0.1rem 0.4rem 0.05rem;
+        border-radius: 3px;
+      }
+      .gantry nav {
+        display: flex;
+        gap: 1.5rem;
+        margin-left: auto;
+        font: 600 1.05rem var(--sign);
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+      }
+      .gantry nav a {
+        text-decoration: none;
+        color: var(--on-dark-2);
+      }
+      .gantry nav a:hover {
+        color: var(--on-dark);
+      }
+
+      /* ---------- first viewport ---------- */
+      .hero {
+        display: grid;
+        grid-template-columns: minmax(22rem, 2fr) 3fr;
+        min-height: calc(100vh - 64px);
+        max-height: 980px;
+      }
+      .pylon {
+        background: var(--asphalt);
+        padding: 1.1rem 1.5rem;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        position: relative;
+      }
+      .pylon::after {
+        content: "";
+        position: absolute;
+        left: 50%;
+        bottom: -1px;
+        width: 3.5rem;
+        height: 0;
+      }
+      .panel {
+        background: var(--asphalt-2);
+        border: 1px solid var(--seam);
+        border-radius: 6px;
+        padding: 0.7rem 1.1rem;
+        position: relative;
+      }
+      .panel::before,
+      .panel::after {
+        content: "";
+        position: absolute;
+        top: 8px;
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: var(--seam);
+      }
+      .panel::before {
+        left: 8px;
+      }
+      .panel::after {
+        right: 8px;
+      }
+      .cap {
+        background: var(--face);
+        color: var(--ink);
+        text-align: center;
+        padding: 0.9rem;
+      }
+      .cap h1 {
+        margin: 0;
+        font: 700 2.1rem/1.05 var(--sign);
+        text-transform: uppercase;
+        letter-spacing: 0.01em;
+        text-wrap: balance;
+      }
+      .cap p {
+        margin: 0.25rem 0 0;
+        font-size: 0.9rem;
+        color: var(--ink-2);
+      }
+      .rate {
+        display: grid;
+        grid-template-columns: 1fr auto;
+        align-items: end;
+        gap: 0.25rem 1rem;
+        color: var(--on-dark);
+      }
+      .rate .cls {
+        font: 600 1.25rem/1.1 var(--sign);
+        text-transform: uppercase;
+        letter-spacing: 0.03em;
+      }
+      .rate .car {
+        grid-column: 1;
+        font-size: 0.85rem;
+        color: var(--on-dark-2);
+      }
+      .rate .num {
+        grid-row: 1 / span 2;
+        grid-column: 2;
+        text-align: right;
+        font: 700 2.9rem/0.9 var(--sign);
+        color: var(--amber);
+        letter-spacing: 0.01em;
+      }
+      .rate .num small {
+        display: block;
+        font: 600 0.85rem/1.3 var(--sign);
+        color: var(--on-dark-2);
+        letter-spacing: 0.05em;
+        text-shadow: none;
+      }
+      .rate .num.ask {
+        font-size: 1.5rem;
+        line-height: 1.1;
+        color: var(--on-dark-2);
+        text-shadow: none;
+      }
+      .overdue {
+        color: var(--on-dark-2);
+        font-size: 0.88rem;
+        display: flex;
+        justify-content: space-between;
+        gap: 1rem;
+      }
+      .overdue b {
+        color: var(--on-dark);
+        font-weight: 600;
+      }
+      .search {
+        background: var(--face);
+        color: var(--ink);
+        margin-top: 0.4rem;
+        display: grid;
+        gap: 0.6rem;
+      }
+      .search .row {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        gap: 0.6rem;
+      }
+      label {
+        min-width: 0;
+        display: grid;
+        gap: 0.2rem;
+        font: 600 0.8rem var(--sign);
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: var(--ink-2);
+      }
+      select,
+      input {
+        font: 500 1rem var(--body);
+        color: var(--ink);
+        background: #fff;
+        border: 1px solid #b6bbb3;
+        border-radius: 4px;
+        padding: 0.55rem 0.6rem;
+        width: 100%;
+        min-width: 0;
+      }
+      select:focus,
+      input:focus {
+        border-color: var(--ink);
+      }
+      .go {
+        font: 700 1.3rem/1 var(--sign);
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: #fff;
+        background: var(--red);
+        border: 0;
+        border-radius: 4px;
+        padding: 0.85rem 1rem;
+        cursor: pointer;
+        box-shadow: 0 2px 6px rgb(21 24 28 / 0.25);
+        transition:
+          background 150ms ease-out,
+          transform 150ms ease-out;
+      }
+      .go:hover {
+        background: var(--red-press);
+      }
+      .go:active {
+        transform: translateY(1px);
+      }
+
+      .road {
+        background: var(--face-2);
+        padding: 2.5rem 3rem;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        gap: 1.5rem;
+      }
+      .road h2 {
+        margin: 0;
+        font: 700 3rem/1 var(--sign);
+        text-transform: uppercase;
+        max-width: 16ch;
+        text-wrap: balance;
+      }
+      .road > p {
+        margin: 0;
+        max-width: 52ch;
+        color: var(--ink-2);
+        font-size: 1.05rem;
+      }
+      .plates {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 1rem;
+      }
+      .plate {
+        background: var(--green);
+        color: #fff;
+        border-radius: 8px;
+        padding: 1rem 1.1rem 1.1rem;
+        border: 3px solid #fff;
+        box-shadow:
+          0 0 0 1px var(--green),
+          0 6px 14px rgb(21 24 28 / 0.18);
+      }
+      .plate h3 {
+        margin: 0;
+        font: 700 1.5rem/1.05 var(--sign);
+        text-transform: uppercase;
+      }
+      .plate p {
+        margin: 0.35rem 0 0;
+        font-size: 0.85rem;
+        color: #fff;
+      }
+      .plate .arrow {
+        display: inline-block;
+        font: 700 1rem var(--sign);
+        margin-top: 0.6rem;
+        border-top: 1px solid rgb(255 255 255 / 0.4);
+        padding-top: 0.5rem;
+        width: 100%;
+      }
+      .fine {
+        font-size: 0.8rem;
+        color: var(--ink-2);
+      }
+
+      /* ---------- proposal sections ---------- */
+      .sec {
+        padding: 4rem 3rem;
+        max-width: 1240px;
+        margin: 0 auto;
+      }
+      .sec h2 {
+        font: 700 2.2rem/1.05 var(--sign);
+        text-transform: uppercase;
+        margin: 0 0 0.5rem;
+      }
+      .sec > p.lead {
+        margin: 0 0 2rem;
+        max-width: 62ch;
+        color: var(--ink-2);
+      }
+      .dark {
+        background: var(--asphalt);
+        color: var(--on-dark);
+      }
+      .dark .sec > p.lead {
+        color: var(--on-dark-2);
+      }
+      .split {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 2.5rem;
+        align-items: start;
+      }
+
+      /* results board */
+      .board {
+        background: var(--asphalt-2);
+        border: 1px solid var(--seam);
+        border-radius: 6px;
+        overflow: hidden;
+      }
+      .board-head,
+      .board-row {
+        display: grid;
+        grid-template-columns: 7rem 1fr 8rem 7.5rem 7rem;
+        gap: 1rem;
+        align-items: center;
+        padding: 0.7rem 1.1rem;
+      }
+      .board-head {
+        font: 600 0.8rem var(--sign);
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: var(--on-dark-2);
+        border-bottom: 1px solid var(--seam);
+      }
+      .board-row {
+        border-bottom: 1px solid #2c3137;
+      }
+      .board-row:last-child {
+        border-bottom: 0;
+      }
+      .plate-no {
+        font: 700 1.15rem var(--sign);
+        letter-spacing: 0.06em;
+        background: var(--face);
+        color: var(--ink);
+        border-radius: 3px;
+        text-align: center;
+        padding: 0.1rem 0;
+      }
+      .status {
+        font: 600 0.95rem var(--sign);
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        display: flex;
+        align-items: center;
+        gap: 0.45rem;
+      }
+      .status::before {
+        content: "";
+        width: 0.6rem;
+        height: 0.6rem;
+        border-radius: 50%;
+        background: currentColor;
+      }
+      .ok {
+        color: #3ccf7d;
+      }
+      .busy {
+        color: var(--on-dark-2);
+      }
+      .price {
+        font: 700 1.6rem/1 var(--sign);
+        color: var(--amber);
+        text-align: right;
+      }
+      .board-row button {
+        font: 700 0.95rem var(--sign);
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        border: 0;
+        border-radius: 4px;
+        padding: 0.5rem;
+        cursor: pointer;
+        background: var(--red);
+        color: #fff;
+      }
+      .board-row button:disabled {
+        background: var(--seam);
+        color: var(--on-dark-2);
+        cursor: not-allowed;
+      }
+
+      /* segment-light signature */
+      .seg span {
+        display: inline-block;
+        color: var(--amber-dim);
+        text-shadow: none;
+        transition:
+          color 120ms ease-out,
+          text-shadow 120ms ease-out;
+      }
+      .seg.lit span {
+        color: var(--amber);
+      }
+
+      /* steps margin column */
+      .steps {
+        display: grid;
+        grid-template-columns: 9.5rem 1fr;
+        background: var(--face);
+        border-radius: 6px;
+        overflow: hidden;
+        border: 1px solid #cfd2cb;
+      }
+      .steps ol {
+        margin: 0;
+        padding: 1.2rem 0;
+        list-style: none;
+        background: var(--asphalt);
+        color: var(--on-dark-2);
+        counter-reset: s;
+      }
+      .steps li {
+        counter-increment: s;
+        padding: 0.55rem 1rem;
+        font: 600 1rem var(--sign);
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        display: flex;
+        gap: 0.6rem;
+        align-items: center;
+      }
+      .steps li::before {
+        content: counter(s);
+        width: 1.6rem;
+        height: 1.6rem;
+        border-radius: 50%;
+        border: 2px solid var(--seam);
+        display: grid;
+        place-items: center;
+        font-size: 0.9rem;
+      }
+      .steps li.done::before {
+        background: var(--green);
+        border-color: var(--green);
+        color: #fff;
+      }
+      .steps li.now {
+        color: var(--on-dark);
+        background: var(--asphalt-2);
+      }
+      .steps li.now::before {
+        border-color: var(--amber);
+        color: var(--amber);
+      }
+      .step-body {
+        padding: 1.4rem 1.6rem;
+        color: var(--ink);
+      }
+      .step-body h3 {
+        margin: 0 0 0.6rem;
+        font: 700 1.5rem var(--sign);
+        text-transform: uppercase;
+      }
+      .quote {
+        display: grid;
+        grid-template-columns: 1fr auto;
+        gap: 0.3rem 1rem;
+        border-top: 1px solid #d5d8d1;
+        padding-top: 0.8rem;
+        margin-top: 0.8rem;
+        font-size: 0.95rem;
+      }
+      .quote .total {
+        font: 700 2rem/1 var(--sign);
+      }
+      .problem {
+        margin-top: 1rem;
+        border: 1px solid var(--red);
+        background: #fbe7e5;
+        color: #8f1712;
+        border-radius: 4px;
+        padding: 0.6rem 0.8rem;
+        font-size: 0.9rem;
+      }
+
+      /* hour ladder */
+      .ladder {
+        display: grid;
+        gap: 0.6rem;
+      }
+      .ladder-row {
+        display: grid;
+        grid-template-columns: 9rem 1fr;
+        gap: 1rem;
+        align-items: center;
+      }
+      .ladder-row .lbl {
+        font: 600 1.05rem var(--sign);
+        text-transform: uppercase;
+      }
+      .rungs {
+        display: grid;
+        grid-template-columns: repeat(6, 1fr);
+        gap: 4px;
+      }
+      .rung {
+        background: var(--amber);
+        color: var(--asphalt);
+        font: 700 0.95rem var(--sign);
+        text-align: center;
+        padding: 0.35rem 0;
+        border-radius: 2px;
+      }
+      .ladder-row[data-c="suv"] .rung {
+        background: #ff9100;
+      }
+      .ladder-row[data-c="van"] .rung {
+        background: var(--red);
+        color: #fff;
+      }
+
+      /* desk */
+      .desk {
+        background: var(--face);
+        border-radius: 6px;
+        border: 1px solid #cfd2cb;
+        color: var(--ink);
+      }
+      .desk-row {
+        display: grid;
+        grid-template-columns: 4.5rem 6.5rem 1fr auto;
+        gap: 1rem;
+        align-items: center;
+        padding: 0.7rem 1rem;
+        border-bottom: 1px solid #dfe1dc;
+        font-size: 0.95rem;
+      }
+      .desk-row:last-child {
+        border-bottom: 0;
+      }
+      .time {
+        font: 700 1.2rem var(--sign);
+      }
+      .checks {
+        display: flex;
+        gap: 0.4rem;
+        flex-wrap: wrap;
+      }
+      .chk {
+        font: 600 0.78rem var(--sign);
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        border-radius: 3px;
+        padding: 0.1rem 0.4rem;
+        border: 1px solid;
+      }
+      .chk.y {
+        color: var(--green);
+        border-color: var(--green);
+      }
+      .chk.n {
+        color: var(--red);
+        border-color: var(--red);
+      }
+      .release {
+        font: 700 0.9rem var(--sign);
+        text-transform: uppercase;
+        border: 1px solid var(--ink);
+        background: #fff;
+        border-radius: 4px;
+        padding: 0.4rem 0.7rem;
+      }
+      .release:disabled {
+        opacity: 0.45;
+      }
+
+      /* tokens */
+      .chips {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
+        gap: 0.8rem;
+      }
+      .chip {
+        border-radius: 6px;
+        overflow: hidden;
+        border: 1px solid #cfd2cb;
+        background: #fff;
+        font-size: 0.82rem;
+      }
+      .chip i {
+        display: block;
+        height: 4rem;
+      }
+      .chip p {
+        margin: 0;
+        padding: 0.45rem 0.6rem;
+      }
+      .chip b {
+        display: block;
+        font: 600 0.95rem var(--sign);
+        text-transform: uppercase;
+      }
+      .type-spec {
+        display: grid;
+        gap: 0.6rem;
+        margin-top: 2rem;
+      }
+      .type-spec .d {
+        font: 700 3.6rem/1 var(--sign);
+        text-transform: uppercase;
+      }
+      .notes {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 0.4rem 2.5rem;
+        padding: 0;
+        list-style: none;
+      }
+      .notes li {
+        padding: 0.55rem 0;
+        border-top: 1px solid #cfd2cb;
+        font-size: 0.95rem;
+      }
+      footer {
+        padding: 2rem 3rem;
+        font-size: 0.85rem;
+        color: var(--on-dark-2);
+        background: var(--asphalt);
+      }
+
+      @media (max-width: 960px) {
+        .hero {
+          grid-template-columns: 1fr;
+          max-height: none;
+        }
+        .search {
+          order: -1;
+          margin-top: 0;
+        }
+        .search .row {
+          grid-template-columns: 1fr;
+        }
+        body {
+          overflow-x: clip;
+        }
+        .cap {
+          order: -2;
+        }
+        .rate .num {
+          font-size: 2.3rem;
+        }
+        .road {
+          padding: 2rem 1rem;
+        }
+        .road h2 {
+          font-size: 2.2rem;
+        }
+        .plates,
+        .split,
+        .notes {
+          grid-template-columns: 1fr;
+        }
+        .gantry {
+          padding: 0 1rem;
+        }
+        .gantry nav {
+          display: none;
+        }
+        .sec {
+          padding: 3rem 1rem;
+        }
+        .board-head {
+          display: none;
+        }
+        .board-row {
+          grid-template-columns: 6rem 1fr auto;
+        }
+        .board-row .where,
+        .board-row .status {
+          display: none;
+        }
+        .steps {
+          grid-template-columns: 1fr;
+        }
+        .steps ol {
+          display: flex;
+          overflow-x: auto;
+          padding: 0.4rem;
+        }
+        .steps li {
+          white-space: nowrap;
+        }
+        .desk-row {
+          grid-template-columns: 4rem 1fr;
+        }
+        .ladder-row {
+          grid-template-columns: 1fr;
+        }
+      }
+
+      /* ---------- car motifs (flat side profiles, one per fleet model) ---------- */
+      .carsvg {
+        display: block;
+        width: 100%;
+        height: auto;
+        overflow: visible;
+      }
+      .carsvg .cb {
+        fill: var(--car-body, #f4f4f1);
+      }
+      .carsvg .cs {
+        fill: var(--car-sill, #b9bfc6);
+      }
+      .carsvg .cw {
+        fill: var(--car-glass, #2f353c);
+      }
+      .carsvg .cl {
+        fill: var(--amber);
+      }
+      .carsvg .ct {
+        fill: var(--red);
+      }
+      .carsvg .cr {
+        fill: #0d0f12;
+      }
+      .carsvg .ch {
+        fill: #8d939a;
+      }
+      .on-light {
+        --car-body: #ffffff;
+        --car-sill: #4b525a;
+        --car-glass: #4b525a;
+        --car-stroke: #15181c;
+      }
+      .on-light .carsvg .cb {
+        stroke: var(--ink);
+        stroke-width: 1.2;
+      }
+      .rate {
+        grid-template-columns: 5.5rem 1fr auto;
+      }
+      .rate .car-slot {
+        grid-row: 1 / span 2;
+        grid-column: 1;
+        align-self: center;
+      }
+      .rate .cls,
+      .rate .car {
+        grid-column: 2;
+      }
+      .rate .num {
+        grid-column: 3;
+      }
+      .board-row .cls-cell {
+        display: flex;
+        align-items: center;
+        gap: 0.6rem;
+      }
+      .board-row .cls-cell svg {
+        width: 3.4rem;
+        flex: none;
+      }
+      .step-body .car-hero {
+        width: 11rem;
+        margin-bottom: 0.6rem;
+      }
+      .road-strip {
+        background: var(--asphalt);
+        border-top: 1px solid var(--seam);
+        padding: 1.6rem 3rem 0;
+        overflow: hidden;
+      }
+      .lane {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 3rem;
+        max-width: 1240px;
+        margin: 0 auto;
+        align-items: end;
+      }
+      .lane figure {
+        margin: 0;
+        color: var(--on-dark-2);
+      }
+      .lane figcaption {
+        font: 600 0.9rem var(--sign);
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        margin-top: 0.9rem;
+      }
+      .lane figcaption b {
+        color: var(--on-dark);
+        display: block;
+        font-size: 1.15rem;
+      }
+      .tarmac {
+        height: 14px;
+        margin: 0.4rem -3rem 0;
+        background: #1b1e22;
+        display: flex;
+        align-items: center;
+      }
+      .tarmac::before {
+        content: "";
+        flex: 1;
+        border-top: 3px dashed var(--amber);
+        opacity: 0.85;
+      }
+      @media (max-width: 960px) {
+        .rate {
+          grid-template-columns: 4.2rem 1fr auto;
+        }
+        .road-strip {
+          padding: 1.2rem 1rem 0;
+        }
+        .lane {
+          grid-template-columns: 1fr;
+          gap: 1.4rem;
+        }
+        .lane figure {
+          display: grid;
+          grid-template-columns: 9rem 1fr;
+          gap: 1rem;
+          align-items: center;
+        }
+        .lane figcaption {
+          margin: 0;
+        }
+        .tarmac {
+          margin: 0.4rem -1rem 0;
+        }
+        .board-row .cls-cell svg {
+          display: none;
+        }
+      }
+
+      /* ---------- motion (scroll-driven; off for reduced motion; content visible without JS) ---------- */
+      html {
+        scroll-behavior: smooth;
+      }
+      .js-motion .reveal {
+        opacity: 0;
+        transform: translateY(28px);
+        transition:
+          opacity 700ms cubic-bezier(0.16, 1, 0.3, 1),
+          transform 700ms cubic-bezier(0.16, 1, 0.3, 1);
+      }
+      .js-motion .reveal.in {
+        opacity: 1;
+        transform: none;
+      }
+      .js-motion .fill-words .w {
+        color: var(--fill-off, #b4b8b2);
+        transition: color 180ms linear;
+      }
+      .js-motion .fill-words .w.on {
+        color: inherit;
+      }
+      .dark {
+        --fill-off: #4b525a;
+      }
+      .js-motion .lane figure {
+        transform: translateX(var(--drive, 0px));
+        will-change: transform;
+      }
+      .tarmac {
+        overflow: hidden;
+      }
+      .tarmac::before {
+        margin-left: -96px;
+        transform: translateX(var(--lane, 0px));
+      }
+      .js-motion .ladder .rung {
+        transform: scaleX(0.15);
+        transform-origin: left center;
+        opacity: 0.25;
+        transition:
+          transform 420ms cubic-bezier(0.16, 1, 0.3, 1),
+          opacity 420ms ease-out;
+        transition-delay: calc(var(--i) * 70ms);
+      }
+      .js-motion .ladder.in .rung {
+        transform: none;
+        opacity: 1;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        * {
+          transition: none !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <svg
+      width="0"
+      height="0"
+      style="position: absolute"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <defs>
+        <!-- Economy Sedan: Toyota Vios-style three-box profile, facing right -->
+        <symbol id="car-sedan" viewBox="0 0 122 46">
+          <path
+            style="
+              fill: var(--car-body, #f4f4f1);
+              stroke: var(--car-stroke, none);
+              stroke-width: 1.2;
+            "
+            d="M6 34 L8 27 Q10 24 18 23 L36 21 L47 12 Q51 10 57 10 L76 10 Q82 10 86 14 L94 21 L108 23 Q114 24 115 28 L116 34 Q116 37 112 37 L10 37 Q6 37 6 34 Z"
+          />
+          <path
+            style="fill: var(--car-sill, #b9bfc6)"
+            d="M9 33 H114 V35 H9 Z"
+          />
+          <path
+            style="fill: var(--car-glass, #2f353c)"
+            d="M51 13 L59 13 L59 20.5 L41 20.5 Z"
+          />
+          <path
+            style="fill: var(--car-glass, #2f353c)"
+            d="M62 13 L76 13 Q80 13 83 16 L87.5 20.5 L62 20.5 Z"
+          />
+          <path style="fill: #ffb000" d="M109 25.5 h5.5 v2.5 h-5.5 z" />
+          <path style="fill: #d7261e" d="M6.5 26.5 h3 v3 h-3 z" />
+          <circle style="fill: #0d0f12" cx="28" cy="37" r="7" />
+          <circle style="fill: #8d939a" cx="28" cy="37" r="2.8" />
+          <circle style="fill: #0d0f12" cx="94" cy="37" r="7" />
+          <circle style="fill: #8d939a" cx="94" cy="37" r="2.8" />
+        </symbol>
+        <!-- Family SUV: Toyota Innova-style MPV, tall roof, three window rows -->
+        <symbol id="car-suv" viewBox="0 0 122 46">
+          <path
+            style="
+              fill: var(--car-body, #f4f4f1);
+              stroke: var(--car-stroke, none);
+              stroke-width: 1.2;
+            "
+            d="M14 35 L14 18 Q14 14 18 13 L28 12 L35 5 Q37 3 41 3 L86 3 Q90 3 93 6 L101 14 L109 16 Q114 17 114 23 L114 35 Q114 38.5 110 38.5 L18 38.5 Q14 38.5 14 35 Z"
+          />
+          <path
+            style="fill: var(--car-sill, #b9bfc6)"
+            d="M16 32 H112 V34 H16 Z"
+          />
+          <path
+            style="fill: var(--car-glass, #2f353c)"
+            d="M38 7 L48 7 L48 13 L31 13 Z"
+          />
+          <path
+            style="fill: var(--car-glass, #2f353c)"
+            d="M51 7 H68 V13 H51 Z"
+          />
+          <path
+            style="fill: var(--car-glass, #2f353c)"
+            d="M71 7 H87 Q89 7 91 9 L95 13 H71 Z"
+          />
+          <path style="fill: #ffb000" d="M108 19 h5 v3 h-5 z" />
+          <path style="fill: #d7261e" d="M14.5 17 h3 v4 h-3 z" />
+          <circle style="fill: #0d0f12" cx="34" cy="38" r="7.5" />
+          <circle style="fill: #8d939a" cx="34" cy="38" r="3" />
+          <circle style="fill: #0d0f12" cx="94" cy="38" r="7.5" />
+          <circle style="fill: #8d939a" cx="94" cy="38" r="3" />
+        </symbol>
+        <!-- Premium Van: Nissan Urvan NV350-style box van, short nose, sliding door -->
+        <symbol id="car-van" viewBox="0 0 122 46">
+          <path
+            style="
+              fill: var(--car-body, #f4f4f1);
+              stroke: var(--car-stroke, none);
+              stroke-width: 1.2;
+            "
+            d="M5 38 L5 8 Q5 4 9 4 L93 4 Q98 4 101 8 L108 18 Q115 20 116 26 L116 38 Q116 40 112 40 L9 40 Q5 40 5 38 Z"
+          />
+          <path
+            style="fill: var(--car-sill, #b9bfc6)"
+            d="M7 35 H114 V37 H7 Z"
+          />
+          <path
+            style="fill: var(--car-glass, #2f353c)"
+            d="M10 8 H28 V18 H10 Z"
+          />
+          <path
+            style="fill: var(--car-glass, #2f353c)"
+            d="M31 8 H49 V18 H31 Z"
+          />
+          <path
+            style="fill: var(--car-glass, #2f353c)"
+            d="M52 8 H70 V18 H52 Z"
+          />
+          <path
+            style="fill: var(--car-glass, #2f353c)"
+            d="M74 8 H91 V18 H74 Z"
+          />
+          <path
+            style="fill: var(--car-glass, #2f353c)"
+            d="M94 8 H97 Q99 8 100 9.5 L106 18 H94 Z"
+          />
+          <path
+            style="fill: var(--car-sill, #b9bfc6)"
+            d="M72 8 H73 V34 H72 Z"
+          />
+          <path style="fill: #ffb000" d="M110 24 h5 v3 h-5 z" />
+          <path style="fill: #d7261e" d="M5.5 22 h3 v5 h-3 z" />
+          <circle style="fill: #0d0f12" cx="24" cy="40" r="7.5" />
+          <circle style="fill: #8d939a" cx="24" cy="40" r="3" />
+          <circle style="fill: #0d0f12" cx="98" cy="40" r="7.5" />
+          <circle style="fill: #8d939a" cx="98" cy="40" r="3" />
+        </symbol>
+      </defs>
+    </svg>
+
+    <header class="gantry">
+      <div class="brand"><b>YB</b> Rental</div>
+      <nav aria-label="Main">
+        <a href="#fleet">Fleet</a><a href="#branches">Branches</a
+        ><a href="#rates">Rates</a><a href="#book">My bookings</a>
+      </nav>
+    </header>
+
+    <main>
+      <section class="hero" aria-label="Find a car">
+        <div class="pylon">
+          <div class="panel cap">
+            <h1>Cars by the day, three branches</h1>
+            <p>Quezon City · Makati · NAIA Terminal 3</p>
+          </div>
+          <div class="panel rate">
+            <span class="car-slot"
+              ><svg
+                class="carsvg"
+                viewBox="0 0 122 46"
+                role="img"
+                aria-label="Economy sedan, side view"
+              >
+                <use href="#car-sedan" /></svg
+            ></span>
+            <span class="cls">Economy Sedan</span>
+            <span class="num seg" id="sedan"
+              ><span>1</span><span>,</span><span>5</span><span>0</span
+              ><span>0</span><small>PHP / day</small></span
+            >
+            <span class="car">Toyota Vios or similar · 5 seats</span>
+          </div>
+          <div class="panel rate">
+            <span class="car-slot"
+              ><svg
+                class="carsvg"
+                viewBox="0 0 122 46"
+                role="img"
+                aria-label="Family SUV, side view"
+              >
+                <use href="#car-suv" /></svg
+            ></span>
+            <span class="cls">Family SUV</span>
+            <span class="num ask">Rate on<br />request</span>
+            <span class="car">Toyota Innova or similar · 7 seats</span>
+          </div>
+          <div class="panel rate">
+            <span class="car-slot"
+              ><svg
+                class="carsvg"
+                viewBox="0 0 122 46"
+                role="img"
+                aria-label="Premium van, side view"
+              >
+                <use href="#car-van" /></svg
+            ></span>
+            <span class="cls">Premium Van</span>
+            <span class="num ask">Rate on<br />request</span>
+            <span class="car">Nissan Urvan NV350 or similar · 15 seats</span>
+          </div>
+          <div class="panel overdue">
+            <span>Late return</span><b>PHP 150 / 300 / 450 per hour</b>
+          </div>
+          <form
+            class="panel search"
+            onsubmit="
+              event.preventDefault();
+              lightUp();
+            "
+          >
+            <label
+              >Pick up at
+              <select>
+                <option>PUPQC Campus Hub, Quezon City</option>
+                <option>Makati Business District</option>
+                <option>NAIA Terminal 3</option>
+              </select>
+            </label>
+            <div class="row">
+              <label
+                >Pick-up <input type="datetime-local" value="2027-01-15T09:00"
+              /></label>
+              <label
+                >Return <input type="datetime-local" value="2027-01-18T09:00"
+              /></label>
+            </div>
+            <button class="go" id="find" type="submit">Find a car</button>
+          </form>
+        </div>
+
+        <div class="road" id="branches">
+          <h2>What you see on the board is what you can book</h2>
+          <p>
+            Every car shown as free is free for your dates. Two people can never
+            book the same car for the same time. You pay online by GCash or
+            card, then pick it up at the desk with your driver's licence.
+          </p>
+          <div class="plates">
+            <div class="plate">
+              <h3>PUPQC Campus Hub</h3>
+              <p>Don Fabian, Commonwealth, Quezon City</p>
+              <span class="arrow">Pick up here →</span>
+            </div>
+            <div class="plate">
+              <h3>Makati</h3>
+              <p>Business District · Biringan Street</p>
+              <span class="arrow">Pick up here →</span>
+            </div>
+            <div class="plate">
+              <h3>NAIA Terminal 3</h3>
+              <p>Arrivals office · Absolute Airport</p>
+              <span class="arrow">Pick up here →</span>
+            </div>
+          </div>
+          <p class="fine">Not a Reflection of a Final Product.</p>
+        </div>
+      </section>
+
+      <section class="road-strip" aria-label="The fleet">
+        <div class="lane">
+          <figure>
+            <svg
+              class="carsvg"
+              viewBox="0 0 122 46"
+              role="img"
+              aria-label="Economy sedan"
+            >
+              <use href="#car-sedan" />
+            </svg>
+            <figcaption>
+              <b>Economy Sedan</b>Toyota Vios · 5 seats · PHP 1,500/day
+            </figcaption>
+          </figure>
+          <figure>
+            <svg
+              class="carsvg"
+              viewBox="0 0 122 46"
+              role="img"
+              aria-label="Family SUV"
+            >
+              <use href="#car-suv" />
+            </svg>
+            <figcaption>
+              <b>Family SUV</b>Toyota Innova · 7 seats · rate on request
+            </figcaption>
+          </figure>
+          <figure>
+            <svg
+              class="carsvg"
+              viewBox="0 0 122 46"
+              role="img"
+              aria-label="Premium van"
+            >
+              <use href="#car-van" />
+            </svg>
+            <figcaption>
+              <b>Premium Van</b>Nissan Urvan NV350 · 15 seats · rate on request
+            </figcaption>
+          </figure>
+        </div>
+        <div class="tarmac" aria-hidden="true"></div>
+      </section>
+
+      <section class="dark" aria-labelledby="h-board">
+        <div class="sec">
+          <h2 id="h-board">The same board, inside the app</h2>
+          <p class="lead">
+            Search results read like the pylon: plate, where it waits, whether
+            it is free, the price for your dates. The price lights up segment by
+            segment when the server's quote arrives. That is the one signature
+            motion. Click a free row to see it.
+          </p>
+          <div class="board" role="table" aria-label="Available cars, sample">
+            <div class="board-head" role="row">
+              <span>Plate</span><span>Class</span
+              ><span class="where">Branch</span><span>Status</span
+              ><span style="text-align: right">3 days</span>
+            </div>
+            <div class="board-row" role="row">
+              <span class="plate-no">YB 0001</span
+              ><span class="cls-cell"
+                ><svg
+                  class="carsvg"
+                  viewBox="0 0 122 46"
+                  role="img"
+                  aria-label="Sedan"
+                >
+                  <use href="#car-sedan" /></svg
+                >Economy Sedan</span
+              ><span class="where">Quezon City</span
+              ><span class="status ok">Free</span
+              ><span class="price seg lit"
+                ><span>4</span><span>,</span><span>5</span><span>0</span
+                ><span>0</span></span
+              >
+            </div>
+            <div class="board-row" role="row">
+              <span class="plate-no">YB 0004</span
+              ><span class="cls-cell"
+                ><svg
+                  class="carsvg"
+                  viewBox="0 0 122 46"
+                  role="img"
+                  aria-label="Sedan"
+                >
+                  <use href="#car-sedan" /></svg
+                >Economy Sedan</span
+              ><span class="where">Quezon City</span
+              ><span class="status ok">Free</span
+              ><span class="price seg lit"
+                ><span>4</span><span>,</span><span>5</span><span>0</span
+                ><span>0</span></span
+              >
+            </div>
+            <div class="board-row" role="row">
+              <span class="plate-no">YB 0002</span
+              ><span class="cls-cell"
+                ><svg
+                  class="carsvg"
+                  viewBox="0 0 122 46"
+                  role="img"
+                  aria-label="SUV"
+                >
+                  <use href="#car-suv" /></svg
+                >Family SUV</span
+              ><span class="where">Quezon City</span
+              ><span class="status busy">Booked</span
+              ><span
+                class="price"
+                style="color: var(--on-dark-2); font-size: 1rem"
+                >—</span
+              >
+            </div>
+          </div>
+          <p class="lead" style="margin-top: 1rem; font-size: 0.85rem">
+            Plates are POC seed data, labelled synthetic.
+          </p>
+        </div>
+      </section>
+
+      <section aria-labelledby="h-book" id="book">
+        <div class="sec split">
+          <div>
+            <h2 id="h-book">Four numbered steps, always in the margin</h2>
+            <p class="lead">
+              Booking never changes shape: the same four steps in the same
+              column on every screen, so a customer always knows how far they
+              are. Only "Reserve" and "Find a car" are red.
+            </p>
+            <div class="steps">
+              <ol aria-label="Booking steps">
+                <li class="done">Car</li>
+                <li class="done">You</li>
+                <li class="now" aria-current="step">Reserve</li>
+                <li>Pay</li>
+              </ol>
+              <div class="step-body on-light">
+                <div class="car-hero">
+                  <svg
+                    class="carsvg"
+                    viewBox="0 0 122 46"
+                    role="img"
+                    aria-label="Economy sedan"
+                  >
+                    <use href="#car-sedan" />
+                  </svg>
+                </div>
+                <h3>Economy Sedan · YB 0001</h3>
+                <div>Quezon City · 15–18 Jan, 09:00</div>
+                <div class="quote">
+                  <span>3 days × PHP 1,500</span><span>4,500</span
+                  ><span>Return at another branch</span><span>none</span
+                  ><strong>Total</strong><span class="total">PHP 4,500</span>
+                </div>
+                <button
+                  class="go"
+                  style="width: 100%; margin-top: 1rem"
+                  type="button"
+                >
+                  Reserve
+                </button>
+                <div class="problem" role="alert">
+                  <strong>Someone just booked this car.</strong> YB 0004, the
+                  same class at the same branch, is still free for these dates.
+                </div>
+              </div>
+            </div>
+          </div>
+          <div>
+            <h2>Lateness, drawn not footnoted</h2>
+            <p class="lead">
+              The overdue rule (BR2) gets its own chart: every rung is one hour
+              late, rounded up. The cost of three hours late is visible before
+              anyone books.
+            </p>
+            <div class="ladder" aria-label="Overdue penalty per hour by class">
+              <div class="ladder-row" data-c="sedan">
+                <span class="lbl">Sedan · 150/h</span>
+                <div class="rungs">
+                  <span class="rung">150</span><span class="rung">300</span
+                  ><span class="rung">450</span><span class="rung">600</span
+                  ><span class="rung">750</span><span class="rung">900</span>
+                </div>
+              </div>
+              <div class="ladder-row" data-c="suv">
+                <span class="lbl">SUV · 300/h</span>
+                <div class="rungs">
+                  <span class="rung">300</span><span class="rung">600</span
+                  ><span class="rung">900</span><span class="rung">1.2k</span
+                  ><span class="rung">1.5k</span><span class="rung">1.8k</span>
+                </div>
+              </div>
+              <div class="ladder-row" data-c="van">
+                <span class="lbl">Van · 450/h</span>
+                <div class="rungs">
+                  <span class="rung">450</span><span class="rung">900</span
+                  ><span class="rung">1.35k</span><span class="rung">1.8k</span
+                  ><span class="rung">2.25k</span><span class="rung">2.7k</span>
+                </div>
+              </div>
+              <p class="fine">
+                Hours 1 to 6 late, PHP. 1 h 10 min counts as 2 hours.
+              </p>
+            </div>
+            <h2 style="margin-top: 2.5rem">The desk, dense</h2>
+            <p class="lead">
+              Staff get the same world at higher density: today's pickups with
+              the three release checks. Release stays disabled until all three
+              are green (BR4, BR5, BR6).
+            </p>
+            <div class="desk" aria-label="Today's pickups, sample">
+              <div class="desk-row">
+                <span class="time">09:00</span
+                ><span class="plate-no">YB 0001</span
+                ><span class="checks"
+                  ><span class="chk y">Licence</span
+                  ><span class="chk y">Paid</span
+                  ><span class="chk y">Photos</span></span
+                ><button class="release" type="button">Release</button>
+              </div>
+              <div class="desk-row">
+                <span class="time">10:30</span
+                ><span class="plate-no">YB 0007</span
+                ><span class="checks"
+                  ><span class="chk y">Licence</span
+                  ><span class="chk n">Not paid</span
+                  ><span class="chk n">Photos</span></span
+                ><button class="release" type="button" disabled>Release</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section aria-labelledby="h-tokens" style="background: var(--face)">
+        <div class="sec">
+          <h2 id="h-tokens">The system</h2>
+          <p class="lead">
+            One palette and two faces for both the public site and the app.
+            Amber only lights numbers. Red only marks the one action. Green only
+            means free or done.
+          </p>
+          <div class="chips">
+            <div class="chip">
+              <i style="background: #15181c"></i>
+              <p><b>Asphalt</b>#15181c · panels, nav</p>
+            </div>
+            <div class="chip">
+              <i style="background: #f4f4f1"></i>
+              <p><b>Pylon face</b>#f4f4f1 · light surfaces</p>
+            </div>
+            <div class="chip">
+              <i style="background: #ffb000"></i>
+              <p><b>Sodium amber</b>#ffb000 · lit numerals only</p>
+            </div>
+            <div class="chip">
+              <i style="background: #d7261e"></i>
+              <p><b>Signal red</b>#d7261e · primary action only</p>
+            </div>
+            <div class="chip">
+              <i style="background: #17703d"></i>
+              <p><b>Lane green</b>#17703d · free, done, branch plates</p>
+            </div>
+            <div class="chip">
+              <i style="background: #4b525a"></i>
+              <p><b>Ink 2</b>#4b525a · secondary text</p>
+            </div>
+          </div>
+          <div class="type-spec">
+            <div class="d">Barlow Condensed 700 · 1,500</div>
+            <div
+              style="
+                font: 600 1.3rem var(--sign);
+                text-transform: uppercase;
+                letter-spacing: 0.05em;
+              "
+            >
+              Barlow Condensed 600 · labels, plates, status
+            </div>
+            <div>
+              Public Sans 400/600 · body text, forms and help. Chosen for clear
+              numerals and Filipino and English names at small sizes.
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section aria-labelledby="h-notes">
+        <div class="sec">
+          <h2 id="h-notes">For the team to decide</h2>
+          <ul class="notes">
+            <li>
+              Daily rates for the Family SUV and Premium Van (not in D1–D4).
+            </li>
+            <li>Street addresses for the Makati and NAIA branches.</li>
+            <li>
+              Real photos of the fleet and branches (D-12). This proposal uses
+              none instead of stand-ins.
+            </li>
+            <li>
+              Fonts: Barlow Condensed and Public Sans, self-hosted in the build.
+            </li>
+            <li>
+              Cross-branch drop-off fee matrix (BR8), shown in the quote line.
+            </li>
+            <li>Approve this world, then F0 writes DESIGN.md from it.</li>
+          </ul>
+        </div>
+      </section>
+    </main>
+    <footer>
+      YB Rental design proposal (car motif variant), 2026-11-28. Built with
+      Impeccable (direction "Price Pylon"). Car drawings are generic flat side
+      profiles authored for this proposal, shaped after each class's model; not
+      manufacturer artwork. Sample content only, not a live site.
+    </footer>
+
+    <script>
+      function lightUp(target) {
+        const el = target || document.getElementById("sedan");
+        const digits = [...el.querySelectorAll("span")];
+        el.classList.remove("lit");
+        digits.forEach((d) => {
+          d.style.color = "";
+          d.style.textShadow = "";
+        });
+        const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+        digits.forEach((d, i) =>
+          setTimeout(
+            () => {
+              d.style.color = "var(--amber)";
+            },
+            reduce ? 0 : 90 * (i + 1),
+          ),
+        );
+      }
+      document.querySelectorAll(".board-row .price.seg").forEach((p) => {
+        p.closest(".board-row").addEventListener("click", () => {
+          p.classList.remove("lit");
+          p.querySelectorAll("span").forEach((s) => {
+            s.style.color = "var(--amber-dim)";
+            s.style.textShadow = "none";
+          });
+          setTimeout(() => lightUp(p), 120);
+        });
+      });
+      lightUp();
+
+      (() => {
+        if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+        document.documentElement.classList.add("js-motion");
+        // 1. section headings fill word by word as they cross the viewport
+        const heads = [...document.querySelectorAll(".sec h2")];
+        heads.forEach((h) => {
+          h.classList.add("fill-words");
+          h.innerHTML = h.textContent
+            .trim()
+            .split(/\s+/)
+            .map((w) => `<span class="w">${w}</span>`)
+            .join(" ");
+        });
+        // 2. reveal blocks and climb the ladder once
+        const reveal = [
+          ...document.querySelectorAll(
+            ".sec > p.lead, .board, .steps, .desk, .chips, .type-spec, .notes, .plates",
+          ),
+        ];
+        reveal.forEach((el) => el.classList.add("reveal"));
+        document
+          .querySelectorAll(".ladder-row")
+          .forEach((row) =>
+            row
+              .querySelectorAll(".rung")
+              .forEach((r, i) => r.style.setProperty("--i", i)),
+          );
+        const io = new IntersectionObserver(
+          (entries) =>
+            entries.forEach((e) => {
+              if (!e.isIntersecting) return;
+              e.target.classList.add("in");
+              if (e.target.classList.contains("board"))
+                e.target
+                  .querySelectorAll(".price.seg")
+                  .forEach((p, i) =>
+                    setTimeout(() => lightUp(p), 250 + i * 200),
+                  );
+              io.unobserve(e.target);
+            }),
+          { threshold: 0.2 },
+        );
+        [...reveal, document.querySelector(".ladder")].forEach((el) =>
+          io.observe(el),
+        );
+        // 3. cars drive in along the road strip; lane dashes move with the scroll
+        const strip = document.querySelector(".road-strip");
+        const cars = [...strip.querySelectorAll("figure")];
+        const tarmac = strip.querySelector(".tarmac");
+        let ticking = false;
+        const frame = () => {
+          ticking = false;
+          const vh = innerHeight;
+          const r = strip.getBoundingClientRect();
+          const p = Math.min(1, Math.max(0, (vh - r.top) / (vh * 0.75)));
+          const ease = 1 - Math.pow(1 - p, 3);
+          cars.forEach((c, i) =>
+            c.style.setProperty(
+              "--drive",
+              `${(1 - ease) * -(innerWidth * (0.35 + i * 0.18))}px`,
+            ),
+          );
+          reveal.forEach((el) => {
+            if (
+              !el.classList.contains("in") &&
+              el.getBoundingClientRect().top < vh
+            )
+              el.classList.add("in");
+          });
+          tarmac.style.setProperty("--lane", `${(scrollY * 0.6) % 96}px`);
+          heads.forEach((h) => {
+            const b = h.getBoundingClientRect();
+            const q = Math.min(
+              1,
+              Math.max(0, (vh * 0.9 - b.top) / (vh * 0.45)),
+            );
+            const words = h.querySelectorAll(".w");
+            const n = Math.round(q * words.length);
+            words.forEach((w, i) => w.classList.toggle("on", i < n));
+          });
+        };
+        const onScroll = () => {
+          if (!ticking) {
+            ticking = true;
+            requestAnimationFrame(frame);
+          }
+        };
+        addEventListener("scroll", onScroll, { passive: true });
+        addEventListener("resize", onScroll);
+        frame();
+      })();
+    </script>
+  </body>
+</html>

@@ -1,0 +1,6 @@
+.next
+node_modules
+.cache
+package-lock.json
+public/sw.js
+.taste-skill

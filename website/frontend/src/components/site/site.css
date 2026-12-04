@@ -1,0 +1,230 @@
+/* Shared shell for the marketing pages. Tokens only (src/styles/tokens.css). */
+
+.skip-link {
+  position: absolute;
+  left: var(--s-2);
+  top: var(--s-2);
+  z-index: 10;
+  padding: var(--s-3) var(--s-4);
+  background: var(--white);
+  color: var(--ink);
+  font: 600 var(--type-sign-label-size) / 1.1 var(--font-sign);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  border-radius: var(--r-control);
+  transform: translateY(-200%);
+}
+.skip-link:focus {
+  transform: none;
+}
+
+/* ---------- page frame: footer stays at the bottom on short pages ---------- */
+.site-frame {
+  display: flex;
+  flex-direction: column;
+  min-height: 100svh;
+}
+.site-frame > main {
+  flex: 1;
+}
+
+/* ---------- gantry ---------- */
+.gantry {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--s-6);
+  min-height: var(--gantry-h);
+  padding-inline: max(
+    var(--gut),
+    calc((100% - var(--container)) / 2 + var(--gut))
+  );
+  background: var(--asphalt);
+  border-bottom: 4px solid var(--sodium-amber);
+}
+.gantry-brand {
+  color: var(--on-dark);
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-2);
+  font: 700 1.6rem / 1 var(--font-sign);
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  text-decoration: none;
+}
+.gantry-brand b {
+  padding: 0.1rem 0.4rem 0.05rem;
+  background: var(--sodium-amber);
+  color: var(--asphalt);
+  border-radius: var(--r-tag);
+}
+.gantry-nav {
+  margin-left: auto;
+}
+.gantry-links,
+.site-footer ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-1) var(--s-5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.gantry-links a,
+.site-footer nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--target-min);
+  color: var(--on-dark-muted);
+  font: 600 var(--type-sign-label-size) / 1.1 var(--font-sign);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  text-decoration: none;
+}
+.gantry-links a:hover,
+.site-footer nav a:hover {
+  color: var(--on-dark);
+}
+.gantry-links a[aria-current="page"] {
+  color: var(--on-dark);
+  text-decoration: underline;
+  text-decoration-color: var(--sodium-amber);
+  text-decoration-thickness: 3px;
+  text-underline-offset: 8px;
+}
+.gantry-menu {
+  display: none;
+  min-height: var(--target-min);
+  min-width: var(--target-min);
+  padding: 0 var(--s-4);
+  background: transparent;
+  color: var(--on-dark);
+  border: 1px solid var(--on-dark-muted);
+  border-radius: var(--r-control);
+  font: 600 var(--type-sign-label-size) / 1.1 var(--font-sign);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+@media (max-width: 960px) {
+  .gantry {
+    flex-wrap: wrap;
+    gap: var(--s-2) var(--s-4);
+    padding-block: var(--s-2);
+  }
+  /* Collapsed from the first paint (no layout shift after hydration);
+     SiteGantry's <noscript> style shows the links when JS is off. */
+  .gantry-menu {
+    display: inline-flex;
+    align-items: center;
+  }
+  .gantry-links {
+    display: none;
+  }
+  .gantry-nav[data-open] .gantry-links {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 100%;
+    z-index: 5;
+    padding: var(--s-2) var(--gut) var(--s-4);
+    background: var(--asphalt);
+    border-bottom: 4px solid var(--sodium-amber);
+  }
+  .gantry-nav[data-open] .gantry-links a {
+    width: 100%;
+  }
+}
+
+/* ---------- footer ---------- */
+.site-footer {
+  background: var(--asphalt);
+  color: var(--on-dark-muted);
+  font-size: var(--type-small-size);
+  line-height: 1.4;
+}
+.site-footer-inner {
+  display: grid;
+  gap: var(--s-4);
+  max-width: var(--container);
+  margin: 0 auto;
+  padding: var(--s-7) var(--gut);
+}
+.site-footer p,
+.site-footer h2 {
+  margin: 0;
+}
+.site-footer h2 {
+  color: var(--on-dark);
+  font: 600 var(--type-sign-label-size) / 1.1 var(--font-sign);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.site-footer section ul {
+  flex-direction: column;
+  margin-top: var(--s-2);
+}
+.site-footer section a {
+  color: var(--on-dark);
+}
+
+/* ---------- cars ---------- */
+.car {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+/* ---------- lit numerals ---------- */
+.lit-numeral {
+  display: inline-block;
+  font: 700 var(--type-numeral-display-size) / 0.9 var(--font-sign);
+  letter-spacing: 0.01em;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum";
+  white-space: nowrap;
+}
+.lit-numeral-board {
+  font-size: 1.6rem;
+}
+@media (max-width: 960px) {
+  .lit-numeral-display {
+    font-size: 2.3rem;
+  }
+}
+.lit-glyph {
+  color: var(--amber-unlit);
+  transition: color 120ms linear;
+  transition-delay: 0ms;
+}
+.is-lit .lit-glyph {
+  color: var(--sodium-amber);
+  transition-delay: calc(var(--i) * var(--lit-step));
+}
+
+/* ---------- load problem ---------- */
+.load-problem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-3);
+  margin: 0;
+  color: var(--on-dark-muted);
+}
+.load-problem button {
+  min-height: var(--target-min);
+  padding: 0 var(--s-3);
+  background: var(--white);
+  color: var(--ink);
+  border: 1px solid var(--ink);
+  border-radius: var(--r-control);
+  font: 600 var(--type-sign-label-size) / 1.1 var(--font-sign);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  cursor: pointer;
+}

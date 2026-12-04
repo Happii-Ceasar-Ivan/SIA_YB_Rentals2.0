@@ -1,0 +1,288 @@
+/* Rates, FAQ, privacy and terms pages. Tokens only (src/styles/tokens.css). */
+
+.policy-wrap {
+  max-width: var(--container);
+  margin: 0 auto;
+  padding: var(--padt) var(--gut);
+}
+.policy-head {
+  display: grid;
+  gap: var(--s-3);
+  padding-bottom: 0;
+}
+.policy-head h1 {
+  max-width: 16ch;
+  margin: 0;
+  font: 700 var(--type-headline-size) / 1 var(--font-sign);
+  text-transform: uppercase;
+  text-wrap: balance;
+}
+.policy-head p {
+  max-width: 62ch;
+  margin: 0;
+}
+.policy-meta {
+  color: var(--ink-muted);
+  font-size: var(--type-small-size);
+}
+
+.policy-section {
+  display: grid;
+  gap: var(--s-4);
+  padding-top: var(--padt);
+  scroll-margin-top: var(--s-5);
+}
+.policy-section h2 {
+  max-width: 24ch;
+  margin: 0;
+  font: 700 var(--type-title-size) / 1.05 var(--font-sign);
+  letter-spacing: 0.01em;
+  text-transform: uppercase;
+  text-wrap: balance;
+}
+.policy-section h3 {
+  margin: 0;
+  font: 600 var(--type-sign-label-size) / 1.1 var(--font-sign);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.policy-section p,
+.policy-section ul {
+  max-width: 62ch;
+  margin: 0;
+}
+.policy-section ul {
+  padding-left: var(--s-5);
+  display: grid;
+  gap: var(--s-2);
+}
+.policy-section a {
+  color: var(--ink);
+  font-weight: 600;
+}
+.policy-note {
+  color: var(--ink-muted);
+  font-size: var(--type-small-size);
+}
+
+/* ---------- daily rates table (Ink on light) ---------- */
+.rate-table-wrap:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.rate-table-wrap {
+  overflow-x: auto;
+  background: var(--pylon-face);
+  border: 1px solid var(--hairline-light);
+  border-radius: var(--r-panel);
+}
+.rate-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--type-body-app-size);
+}
+.rate-table caption {
+  padding: var(--s-3) var(--s-4);
+  text-align: left;
+  color: var(--ink-muted);
+  font-size: var(--type-small-size);
+}
+.rate-table th,
+.rate-table td {
+  padding: var(--s-3) var(--s-4);
+  text-align: left;
+  border-top: 1px solid var(--hairline-light);
+  white-space: nowrap;
+}
+.rate-table thead th {
+  color: var(--ink-muted);
+  font: 600 var(--type-field-label-size) / 1.2 var(--font-sign);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.rate-table th[scope="row"] {
+  font: 600 var(--type-sign-label-size) / 1.1 var(--font-sign);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.rate-table .num {
+  font: 700 1.3rem / 1 var(--font-sign);
+  letter-spacing: 0.01em;
+}
+
+/* ---------- overdue hour ladder (asphalt band, amber lit totals) ---------- */
+.ladder-band {
+  margin-top: var(--padt);
+  background: var(--asphalt);
+  color: var(--on-dark);
+}
+.ladder-band .policy-wrap {
+  display: grid;
+  gap: var(--s-4);
+}
+.ladder-band h2 {
+  max-width: 24ch;
+  margin: 0;
+  font: 700 var(--type-title-size) / 1.05 var(--font-sign);
+  letter-spacing: 0.01em;
+  text-transform: uppercase;
+  text-wrap: balance;
+}
+.ladder-band p {
+  max-width: 62ch;
+  margin: 0;
+}
+.ladder-band .ladder-note {
+  color: var(--on-dark-muted);
+  font-size: var(--type-small-size);
+}
+.ladder-band a {
+  color: var(--on-dark);
+}
+.ladder {
+  display: grid;
+  gap: var(--s-5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ladder-row {
+  display: grid;
+  grid-template-columns: 9rem 1fr;
+  gap: var(--s-4);
+  align-items: center;
+}
+.ladder-label {
+  display: grid;
+  gap: var(--s-2);
+  font: 600 var(--type-sign-label-size) / 1.1 var(--font-sign);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.ladder-label .car {
+  width: 6.5rem;
+}
+.rungs {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: var(--s-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rung {
+  display: grid;
+  gap: var(--s-1);
+  justify-items: center;
+  padding: var(--s-3) var(--s-2);
+  background: var(--asphalt-panel);
+  border: 1px solid var(--seam);
+  border-radius: var(--r-panel);
+}
+.rung-hour {
+  color: var(--on-dark-muted);
+  font: 600 var(--type-field-label-size) / 1.2 var(--font-sign);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.rung .lit-numeral-board {
+  font-size: 1.45rem;
+}
+.ladder-state {
+  margin: 0;
+  color: var(--on-dark-muted);
+}
+
+@media (max-width: 960px) {
+  .ladder-row {
+    grid-template-columns: 1fr;
+    gap: var(--s-3);
+  }
+  .ladder-label {
+    grid-template-columns: 6.5rem auto;
+    align-items: center;
+    gap: var(--s-4);
+  }
+}
+@media (max-width: 640px) {
+  .rungs {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+
+/* ---------- FAQ ---------- */
+.faq-group {
+  display: grid;
+  gap: var(--s-3);
+}
+.faq-item {
+  max-width: 62ch;
+  background: var(--pylon-face);
+  border: 1px solid var(--hairline-light);
+  border-radius: var(--r-panel);
+}
+.faq-item summary {
+  display: flex;
+  align-items: center;
+  min-height: var(--target-min);
+  padding: var(--s-3) var(--s-4);
+  font: 600 var(--type-sign-label-size) / 1.2 var(--font-sign);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.faq-item summary::after {
+  content: "+";
+  margin-left: auto;
+  padding-left: var(--s-3);
+  font: 700 1.5rem / 1 var(--font-sign);
+}
+.faq-item[open] summary::after {
+  content: "\2212";
+}
+.faq-item[open] summary {
+  border-bottom: 1px solid var(--hairline-light);
+}
+.faq-item .faq-answer {
+  display: grid;
+  gap: var(--s-2);
+  padding: var(--s-3) var(--s-4) var(--s-4);
+}
+.faq-item .faq-answer p {
+  margin: 0;
+}
+
+/* ---------- privacy and terms ---------- */
+.policy-toc {
+  max-width: 62ch;
+  margin: 0;
+  padding-left: var(--s-5);
+  display: grid;
+  gap: 0;
+}
+.policy-toc a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--target-min); /* 44px: list links, not running text */
+  font-weight: 500;
+}
+.policy-end {
+  padding-bottom: var(--padb);
+}
+
+.policy-section .load-problem {
+  color: var(--ink-muted);
+}
+
+@media (max-width: 640px) {
+  .rate-table .col-extra {
+    display: none;
+  }
+  .rate-table th,
+  .rate-table td {
+    padding: var(--s-3) var(--s-2);
+  }
+  .rate-table thead th {
+    white-space: normal;
+  }
+}

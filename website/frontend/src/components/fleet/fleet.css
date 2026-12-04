@@ -1,0 +1,194 @@
+/* Fleet page. Tokens only (src/styles/tokens.css). */
+
+.page-head,
+.fleet-body {
+  max-width: var(--container);
+  margin: 0 auto;
+  padding-left: var(--gut);
+  padding-right: var(--gut);
+}
+.page-head {
+  padding-top: var(--padt);
+}
+.page-head h1 {
+  max-width: 16ch;
+  margin: 0 0 var(--s-4);
+  font: 700 var(--type-headline-size) / 1 var(--font-sign);
+  text-transform: uppercase;
+  text-wrap: balance;
+}
+.page-head p {
+  max-width: 62ch;
+  margin: 0;
+}
+
+.fleet-body {
+  display: grid;
+  gap: var(--s-5);
+  padding-top: var(--s-6);
+  padding-bottom: var(--padb);
+}
+
+/* one block per class: light face (car) beside an asphalt price panel */
+.fleet-class {
+  display: grid;
+  grid-template-columns: 3fr 2fr;
+  background: var(--pylon-face);
+  border: 1px solid var(--hairline-light);
+  border-radius: var(--r-panel);
+  overflow: hidden;
+}
+.fleet-class-info {
+  display: grid;
+  gap: var(--s-4);
+  align-content: start;
+  padding: var(--s-5);
+}
+.fleet-class-info .car {
+  max-width: 420px;
+}
+.fleet-class h2 {
+  margin: 0;
+  font: 700 var(--type-title-size) / 1.1 var(--font-sign);
+  text-transform: uppercase;
+}
+.fleet-model {
+  margin: var(--s-1) 0 0;
+  color: var(--ink-muted);
+}
+.fleet-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2) var(--s-6);
+  margin: 0;
+}
+.fleet-facts div {
+  display: grid;
+  gap: var(--s-1);
+}
+.fleet-facts dt {
+  color: var(--ink-muted);
+  font: 600 var(--type-field-label-size) / 1.2 var(--font-sign);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.fleet-facts dd {
+  margin: 0;
+  font-weight: 500;
+}
+
+/* price panel: asphalt so amber stays on dark; bolted corners */
+.fleet-price {
+  position: relative;
+  display: grid;
+  gap: var(--s-4);
+  align-content: center;
+  padding: var(--s-6) var(--s-5);
+  background: var(--asphalt-panel);
+  color: var(--on-dark);
+  border-left: 1px solid var(--seam);
+  --focus-ring: var(--sodium-amber);
+}
+.fleet-price::before,
+.fleet-price::after {
+  content: "";
+  position: absolute;
+  top: var(--s-3);
+  width: 6px;
+  height: 6px;
+  background: var(--seam);
+  border-radius: 50%;
+}
+.fleet-price::before {
+  left: var(--s-3);
+}
+.fleet-price::after {
+  right: var(--s-3);
+}
+.fleet-rate {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--s-2) var(--s-3);
+}
+.fleet-unit {
+  color: var(--on-dark-muted);
+  font: 600 var(--type-sign-label-size) / 1.1 var(--font-sign);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.fleet-late {
+  margin: 0;
+  color: var(--on-dark-muted);
+}
+.fleet-late .lit-numeral {
+  font-size: 1.3rem;
+  line-height: 1;
+}
+.fleet-bar {
+  display: block;
+  height: 1rem;
+  background: var(--seam);
+  border-radius: var(--r-tag);
+}
+.fleet-bar-short {
+  width: 60%;
+}
+
+/* closing row: effective date, rates link, the one red action */
+.fleet-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-4) var(--s-6);
+  margin-top: var(--s-3);
+}
+.fleet-foot p {
+  margin: 0;
+}
+.fleet-foot a.fleet-rates-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--target-min);
+  font-weight: 600;
+}
+.fleet-cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  margin-left: auto;
+  padding: 0 var(--s-6);
+  background: var(--signal-red);
+  color: var(--white);
+  border-radius: var(--r-control);
+  box-shadow: var(--shadow-button);
+  font: 700 var(--type-button-label-size) / 1 var(--font-sign);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  text-decoration: none;
+}
+.fleet-cta:hover {
+  background: var(--signal-red-press);
+}
+.fleet-cta:active {
+  transform: translateY(1px);
+}
+
+@media (max-width: 960px) {
+  .fleet-class {
+    grid-template-columns: 1fr;
+  }
+  .fleet-price {
+    border-left: 0;
+    border-top: 1px solid var(--seam);
+    padding: var(--s-6) var(--s-4) var(--s-5);
+  }
+  .fleet-class-info {
+    padding: var(--s-4);
+  }
+  .fleet-cta {
+    margin-left: 0;
+    width: 100%;
+  }
+}
