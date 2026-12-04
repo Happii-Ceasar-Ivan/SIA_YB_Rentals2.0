@@ -114,6 +114,7 @@ describe("reservations", () => {
     expect(inv.amount).toBe(r.amount);
     const full = await api.reservation(r.reservation_id);
     expect(full.invoice_id).toBe(r.invoice_id);
+    expect(full.id).toBe(r.reservation_id);
     expect(full.hold_expires_at).toMatch(/\+08:00$/);
   });
 
@@ -209,7 +210,28 @@ describe("login", () => {
       password: MOCK_PASSWORD,
       totp: MOCK_TOTP,
     });
-    expect(good.access_token).toBe(`mock.${STAFF}`);
+    expect("access_token" in good && good.access_token).toBe(`mock.${STAFF}`);
+  });
+
+  it("sends staff without MFA through setup, then signs them in", async () => {
+    const email = "gina.lopez@example.test";
+    const first = await api.login({ email, password: MOCK_PASSWORD });
+    if (!("setup_token" in first)) throw new Error("expected MfaSetupRequired");
+    expect(first.mfa_setup_required).toBe(true);
+    // the setup token is not a session
+    as(null);
+    expect((await problemOf(api.me())).status).toBe(401);
+    const enrol = await api.enrollMfa(first.setup_token);
+    expect(enrol.otpauth_uri).toMatch(/^otpauth:\/\/totp\//);
+    const bad = await problemOf(
+      api.confirmMfa({ totp: "123456" }, first.setup_token),
+    );
+    expect(bad.status).toBe(401);
+    const done = await api.confirmMfa({ totp: MOCK_TOTP }, first.setup_token);
+    expect(done.token_type).toBe("Bearer");
+    // enrolled now: the next login asks for a code
+    const next = await problemOf(api.login({ email, password: MOCK_PASSWORD }));
+    expect(next.mfa_required).toBe(true);
   });
 
   it("lets a customer sign in without a code", async () => {
@@ -218,6 +240,21 @@ describe("login", () => {
       password: MOCK_PASSWORD,
     });
     expect(t.expires_in).toBeGreaterThan(0);
+  });
+});
+
+describe("licences", () => {
+  it("shows the owner the masked view and staff the full view; others get 404", async () => {
+    as(CUST1);
+    const own = await api.getLicence("lic-1");
+    expect(own.number_last4).toBe("0001");
+    expect(own.number).toBeUndefined();
+    as(STAFF);
+    const staff = await api.getLicence("lic-1");
+    expect(staff.number).toBe("D01-23-000001");
+    expect(staff.image_url).toBeDefined();
+    as(CUST2);
+    expect((await problemOf(api.getLicence("lic-1"))).status).toBe(404);
   });
 });
 
@@ -252,7 +289,7 @@ describe("desk", () => {
     expect(r.status).toBe("COMPLETED");
     const inv = await api.invoice(r.invoice_id!);
     expect(inv.status).toBe("PENDING");
-    expect(inv.lines.at(-1)?.amount).toBe(900);
+    expect(inv.lines?.at(-1)?.amount).toBe(900);
   });
 
   it("return needs an Idempotency-Key", async () => {
@@ -274,5 +311,18 @@ describe("desk", () => {
     expect(t.returns.map((i) => i.reservation_id)).toEqual([SEED.activeToday]);
     expect(t.overdue.map((i) => i.reservation_id)).toEqual([SEED.overdue]);
     expect((await problemOf(api.branchToday("br-qc"))).status).toBe(403);
+  });
+});
+
+describe("rate card (A-41)", () => {
+  it("returns server ladder totals for hours 1-6 and no BR8 amount yet", async () => {
+    const card = await api.rates();
+    const suv = card.classes.find((c) => c.vehicle_class === "FAMILY_SUV")!;
+    expect(suv.daily_rate).toBe(2500);
+    expect(suv.overdue_hourly_rate).toBe(300);
+    expect(suv.overdue_ladder.map((r) => r.total)).toEqual([
+      300, 600, 900, 1200, 1500, 1800,
+    ]);
+    expect(card.dropoff_fee).toBeNull();
   });
 });

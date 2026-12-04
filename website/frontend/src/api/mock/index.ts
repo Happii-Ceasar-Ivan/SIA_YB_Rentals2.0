@@ -92,10 +92,15 @@ export function createMockTransport({
     const state = getState();
     const auth = headers.authorization;
     let user = null;
+    let setupUser = null;
     if (auth) {
       const m = /^Bearer mock\.(.+)$/.exec(auth);
       user = (m && state.users.find((u) => u.user_id === m[1])) || null;
-      if (!user)
+      // A setup token only works for the two MFA calls; everywhere else `user` stays null.
+      const setup = /^Bearer mock-setup\.(.+)$/.exec(auth);
+      setupUser =
+        (setup && state.users.find((u) => u.user_id === setup[1])) || null;
+      if (!user && !setupUser)
         return problemResponse(
           401,
           "Sign in required",
@@ -111,6 +116,7 @@ export function createMockTransport({
       body: req.body === undefined ? undefined : structuredClone(req.body),
       state,
       user,
+      setupUser,
     };
     try {
       const res = found.route.handler(ctx);

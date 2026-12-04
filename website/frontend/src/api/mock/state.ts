@@ -15,6 +15,7 @@ export interface ReservationRec {
   /** Stored status. Use effectiveStatus() for what clients see. */
   status: ReservationStatus;
   amount: number;
+  created_at: string;
   return_branch: string;
   hold_expires_at: string | null;
   invoice_id: string;
@@ -113,6 +114,7 @@ function addSeed(
     end: toIso(endMs),
     status,
     amount,
+    created_at: toIso(s.now() - 72 * HOUR),
     return_branch: v.branch,
     hold_expires_at: null,
     invoice_id: invoiceId,

@@ -2,7 +2,9 @@ import { expect, test } from "@playwright/test";
 
 test("home page loads", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: "YB Rental" })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { level: 1, name: /rent a car/i }),
+  ).toBeVisible();
 });
 
 test("manifest is served", async ({ request }) => {

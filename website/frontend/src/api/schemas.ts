@@ -21,6 +21,8 @@ export const ProblemSchema = z.looseObject({
   status: z.number(),
   detail: z.string(),
   instance: z.string().optional(),
+  errors: z.array(z.object({ field: z.string(), msg: z.string() })).optional(),
+  mfa_required: z.boolean().optional(),
 });
 
 export const BranchSchema = z.object({
@@ -31,8 +33,32 @@ export const BranchSchema = z.object({
   district: z.string(),
   hours: z.string(),
   phone: z.string(),
+  // Map pin (WGS 84). Public location of the branch, never a person's address.
+  lat: z.number(),
+  lng: z.number(),
 });
 export type Branch = z.infer<typeof BranchSchema>;
+
+// A-41 (DRAFT, mock only): the public rate card. Every number is the server's,
+// including the ladder's running totals; the browser only formats them.
+export const RateCardSchema = z.object({
+  effective_from: z.string(), // YYYY-MM-DD
+  currency: z.literal("PHP"),
+  classes: z.array(
+    z.object({
+      vehicle_class: z.enum(VEHICLE_CLASSES),
+      model: z.string(),
+      seats: z.number(),
+      transmissions: z.array(z.enum(["AUTOMATIC", "MANUAL"])),
+      daily_rate: money,
+      overdue_hourly_rate: money,
+      overdue_ladder: z.array(z.object({ hours: z.number(), total: money })),
+    }),
+  ),
+  // BR8 fee for returning to another branch; null while the team has not set it.
+  dropoff_fee: money.nullable(),
+});
+export type RateCard = z.infer<typeof RateCardSchema>;
 
 // A-07 (+ optional A-12 fields)
 export const VehicleSchema = z.object({
@@ -90,10 +116,21 @@ export const ReservationCreatedSchema = z.object({
 });
 export type ReservationCreated = z.infer<typeof ReservationCreatedSchema>;
 
-// A-08 / A-09
-export const ReservationSchema = ReservationCreatedSchema.extend({
-  return_branch: z.string(),
-  hold_expires_at: iso.nullable(),
+// LIVE GET /reservations/{id} (spec ReservationDetail + invoice_id, which the backend
+// returns but the spec omits). return_branch and hold_expires_at are A-08/A-09 drafts.
+export const ReservationSchema = z.object({
+  id: z.string(),
+  vehicle_id: z.number(),
+  customer_id: z.string(),
+  start_at: iso,
+  end_at: iso,
+  status: z.enum(RESERVATION_STATUSES),
+  amount: money,
+  created_at: iso,
+  branch: z.string(),
+  invoice_id: z.string().nullable(),
+  return_branch: z.string().optional(),
+  hold_expires_at: iso.nullable().optional(),
 });
 export type Reservation = z.infer<typeof ReservationSchema>;
 
@@ -112,7 +149,7 @@ export const InvoiceSchema = z.object({
       received_at: iso,
     }),
   ),
-  lines: z.array(LineSchema),
+  lines: z.array(LineSchema).optional(), // B2 draft: not in the spec yet
 });
 export type Invoice = z.infer<typeof InvoiceSchema>;
 
@@ -123,17 +160,18 @@ export type CheckoutResponse = z.infer<typeof CheckoutResponseSchema>;
 export const MeSchema = z.object({
   user_id: z.string(),
   email: z.string(),
-  name: z.string(),
-  mobile: z.string(),
-  roles: z.array(z.enum(ROLES)),
-  branch_id: z.string().nullable(),
+  role: z.enum(ROLES),
+  branch: z.string().nullable(),
+  name: z.string().nullable(),
+  mobile: z.string().nullable(),
+  address: z.string().nullable(),
   mfa_enabled: z.boolean(),
   licence: z
     .object({
       id: z.string(),
       status: z.enum(LICENCE_STATUSES),
-      reason: z.string().optional(),
       expiry: z.string(),
+      reason: z.string().nullable(),
     })
     .nullable(),
 });
@@ -141,9 +179,33 @@ export type Me = z.infer<typeof MeSchema>;
 
 export const TokenResponseSchema = z.object({
   access_token: z.string(),
+  token_type: z.literal("Bearer"),
   expires_in: z.number(),
 });
 export type TokenResponse = z.infer<typeof TokenResponseSchema>;
+
+export const MfaSetupRequiredSchema = z.object({
+  mfa_setup_required: z.literal(true),
+  setup_token: z.string(),
+  expires_in: z.number(),
+});
+export type MfaSetupRequired = z.infer<typeof MfaSetupRequiredSchema>;
+
+export const LoginResponseSchema = z.union([
+  TokenResponseSchema,
+  MfaSetupRequiredSchema,
+]);
+export type LoginResponse = z.infer<typeof LoginResponseSchema>;
+
+export const MfaEnrollOutSchema = z.object({
+  otpauth_uri: z.string(),
+  secret: z.string(),
+});
+export type MfaEnrollOut = z.infer<typeof MfaEnrollOutSchema>;
+
+// POST /auth/password-reset/request 202
+export const AcceptedSchema = z.object({ accepted: z.boolean() });
+export type Accepted = z.infer<typeof AcceptedSchema>;
 
 export const SignupResponseSchema = z.object({ user_id: z.string() });
 export type SignupResponse = z.infer<typeof SignupResponseSchema>;
@@ -151,6 +213,7 @@ export type SignupResponse = z.infer<typeof SignupResponseSchema>;
 // A-22
 export const PresignedUrlSchema = z.object({
   url: z.string(),
+  fields: z.record(z.string(), z.string()),
   key: z.string(),
   expires_in: z.number(),
 });
@@ -158,16 +221,27 @@ export type PresignedUrl = z.infer<typeof PresignedUrlSchema>;
 
 export const LicenceCreatedSchema = z.object({
   id: z.string(),
-  status: z.literal("PENDING"),
+  status: z.enum(LICENCE_STATUSES), // PENDING in practice on create
 });
 export type LicenceCreated = z.infer<typeof LicenceCreatedSchema>;
 
-export const LicenceVerifiedSchema = z.object({
+export const LicenceVerifiedSchema = LicenceCreatedSchema;
+export type LicenceVerified = LicenceCreated;
+
+// GET /licences/{id}. `number` and `image_url` come only in the staff view.
+export const LicenceSchema = z.object({
   id: z.string(),
+  user_id: z.string(),
   status: z.enum(LICENCE_STATUSES),
-  reason: z.string().optional(),
+  expiry: z.string(),
+  reason: z.string().nullable(),
+  created_at: iso,
+  verified_at: iso.nullable(),
+  number_last4: z.string(),
+  number: z.string().optional(),
+  image_url: z.string().optional(),
 });
-export type LicenceVerified = z.infer<typeof LicenceVerifiedSchema>;
+export type Licence = z.infer<typeof LicenceSchema>;
 
 // B4 draft: desk board. Shape invented by F0-4 (logged as an assumption).
 export const DeskItemSchema = z.object({

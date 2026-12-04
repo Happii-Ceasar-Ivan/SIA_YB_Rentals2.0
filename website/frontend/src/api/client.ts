@@ -1,21 +1,26 @@
 import { byId } from "./contract/endpoints";
 import type { Transport, TransportRequest } from "./transport";
 import type {
+  Accepted,
   AvailabilityQuery,
   AvailabilityResponse,
   Branch,
+  RateCard,
   BranchToday,
   CheckoutResponse,
   ExtendRequest,
   Invoice,
+  Licence,
   LicenceCreateRequest,
   LicenceCreated,
   LicenceVerified,
   LicenceVerifyRequest,
   LoginRequest,
+  LoginResponse,
   MaintenanceCreateRequest,
   MaintenanceRecord,
   Me,
+  MfaEnrollOut,
   PasswordResetConfirm,
   PasswordResetRequest,
   PresignedUrl,
@@ -33,6 +38,7 @@ import type {
   SignupRequest,
   SignupResponse,
   TokenResponse,
+  TotpRequest,
   Vehicle,
   VehicleCreateRequest,
   VehiclePatchRequest,
@@ -88,6 +94,8 @@ interface CallOptions {
   query?: Query;
   body?: unknown;
   idempotencyKey?: string;
+  /** Overrides the session token, e.g. the MFA setup token. */
+  token?: string;
 }
 
 function isProblemBody(b: unknown): b is Problem {
@@ -112,7 +120,7 @@ export function createApiClient({
 
     const headers: Record<string, string> = { Accept: "application/json" };
     // F3 (Opus): session handling (token refresh on 401, CSRF header, cookies) goes here.
-    const token = getAccessToken?.();
+    const token = opts.token ?? getAccessToken?.();
     if (token) headers.Authorization = `Bearer ${token}`;
     if (opts.idempotencyKey) headers["Idempotency-Key"] = opts.idempotencyKey;
 
@@ -164,22 +172,28 @@ export function createApiClient({
   return {
     // Auth / account
     signup: (body: SignupRequest) => call<SignupResponse>("signup", { body }),
-    login: (body: LoginRequest) => call<TokenResponse>("login", { body }),
+    login: (body: LoginRequest) => call<LoginResponse>("login", { body }),
     refresh: () => call<TokenResponse>("refresh"),
     logout: () => call<void>("logout"),
     requestPasswordReset: (body: PasswordResetRequest) =>
-      call<void>("requestPasswordReset", { body }),
+      call<Accepted>("requestPasswordReset", { body }),
     confirmPasswordReset: (body: PasswordResetConfirm) =>
       call<void>("confirmPasswordReset", { body }),
+    enrollMfa: (setupToken?: string) =>
+      call<MfaEnrollOut>("enrollMfa", { token: setupToken }),
+    confirmMfa: (body: TotpRequest, setupToken?: string) =>
+      call<TokenResponse>("confirmMfa", { body, token: setupToken }),
     me: () => call<Me>("me"),
     presignUpload: (body: PresignedUrlRequest) =>
       call<PresignedUrl>("presignUpload", { body }),
     submitLicence: (body: LicenceCreateRequest) =>
       call<LicenceCreated>("submitLicence", { body }),
+    getLicence: (id: string) => call<Licence>("getLicence", { params: { id } }),
     verifyLicence: (id: string, body: LicenceVerifyRequest) =>
       call<LicenceVerified>("verifyLicence", { params: { id }, body }),
     // Fleet / booking
     branches: () => call<Branch[]>("branches"),
+    rates: () => call<RateCard>("rates"),
     vehicles: (query: VehiclesQuery = {}) =>
       call<Vehicle[]>("vehicles", { query: q(query) }),
     vehicle: (id: number) => call<Vehicle>("vehicle", { params: { id } }),

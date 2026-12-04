@@ -333,7 +333,7 @@ problem+json from the server shown in plain words: a Problem Ground box with a 1
 - **Do** show every price, quote, penalty and availability exactly as the server returned it, in Sodium Amber on asphalt or Ink on light.
 - **Do** keep the four booking steps in the same column and position on every booking screen.
 - **Do** use the car drawings wherever a class is named in a list or board (hidden under 960px on the board to save space).
-- **Do** show "Rate on request" in On-dark Muted for any class whose rate the server does not return yet (SUV and van until the team sets them).
+- **Do** show each class's daily rate as the server returns it; while it loads, show the numeral in Unlit Amber, and if the call fails say "Rate unavailable, try again" in On-dark Muted (never a made-up number).
 - **Do** label stand-in photos and synthetic data (plates are POC seed data) until real ones exist (D-12).
 - **Do** keep content readable and usable without JavaScript and with `prefers-reduced-motion: reduce` (every motion off, everything visible).
 - **Do** meet WCAG 2.2 AA: 4.5:1 text, 3:1 control edges and focus rings (Ink ring on light, amber ring on dark), 24px minimum targets (44px for our buttons and fields).
@@ -350,15 +350,16 @@ problem+json from the server shown in plain words: a Problem Ground box with a 1
 
 ## Changes from the proposal
 
-| Proposal                                         | This file                                                                 | Why                                                                                |
-| ------------------------------------------------ | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| Input border #b6bbb3                             | Control Edge #7a8078                                                      | #b6bbb3 is 1.95:1 on white; WCAG 2.2 AA needs 3:1 for a control's edge             |
-| `html { scroll-behavior: smooth }` always        | Only inside `@media (prefers-reduced-motion: no-preference)`              | Reduced-motion users                                                               |
-| Nav links hidden under 960px with no replacement | A menu button under 960px                                                 | Navigation must stay reachable on phones                                           |
-| Fonts from Google Fonts CDN                      | Self-hosted with `next/font`                                              | No third-party request; proposal notes already asked for self-hosting              |
-| Ladder and rates written into the page           | From the server's rate card                                               | The browser never computes prices                                                  |
-| Contract palette lane green #1f8a4c              | #17703d (as the proposal itself uses)                                     | 6.1:1 with white text                                                              |
-| Amber focus ring everywhere                      | Ink ring on light, amber ring on dark                                     | Amber on white is 1.83:1, on face 1.66:1; WCAG 2.2 AA needs 3:1 (F0 design review) |
-| Ladder rungs amber / orange / red by class       | All rungs asphalt with lit amber totals, rows told apart by label and car | Red is kept for actions and problems; the ladder is data (F0 design review)        |
-| Step circles told apart by colour only           | Numbers, a check mark and hidden "completed" text                         | State must not rely on colour; the Seam circle was 1.68:1 (F0 design review)       |
-| `tnum` on all text                               | `tnum` on numerals and tables only                                        | Tabular figures make running prose look gappy                                      |
+| Proposal                                         | This file                                                                  | Why                                                                                |
+| ------------------------------------------------ | -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| Input border #b6bbb3                             | Control Edge #7a8078                                                       | #b6bbb3 is 1.95:1 on white; WCAG 2.2 AA needs 3:1 for a control's edge             |
+| `html { scroll-behavior: smooth }` always        | Only inside `@media (prefers-reduced-motion: no-preference)`               | Reduced-motion users                                                               |
+| Nav links hidden under 960px with no replacement | A menu button under 960px                                                  | Navigation must stay reachable on phones                                           |
+| Fonts from Google Fonts CDN                      | Self-hosted with `next/font`                                               | No third-party request; proposal notes already asked for self-hosting              |
+| Ladder and rates written into the page           | From the server's rate card                                                | The browser never computes prices                                                  |
+| Contract palette lane green #1f8a4c              | #17703d (as the proposal itself uses)                                      | 6.1:1 with white text                                                              |
+| Amber focus ring everywhere                      | Ink ring on light, amber ring on dark                                      | Amber on white is 1.83:1, on face 1.66:1; WCAG 2.2 AA needs 3:1 (F0 design review) |
+| Ladder rungs amber / orange / red by class       | All rungs asphalt with lit amber totals, rows told apart by label and car  | Red is kept for actions and problems; the ladder is data (F0 design review)        |
+| Step circles told apart by colour only           | Numbers, a check mark and hidden "completed" text                          | State must not rely on colour; the Seam circle was 1.68:1 (F0 design review)       |
+| `tnum` on all text                               | `tnum` on numerals and tables only                                         | Tabular figures make running prose look gappy                                      |
+| "Rate on request" for SUV and van                | Every class shows the server's daily rate (1,500 / 2,500 / 3,500 PHP seed) | B1 answer (2026-12-04): the API returns `daily_rate` for all classes; FR-WEB-002   |

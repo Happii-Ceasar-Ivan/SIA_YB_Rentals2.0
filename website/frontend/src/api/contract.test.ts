@@ -11,9 +11,10 @@ import {
   ReservationSchema,
   VehicleSchema,
 } from "./schemas";
-import { handlers } from "./mock/handlers";
+import { handlers, toMe } from "./mock/handlers";
 import {
   MOCK_PASSWORD,
+  MOCK_TOTP,
   SEED,
   createMockTransport,
   resetMockState,
@@ -57,6 +58,11 @@ function checkAgainstSpec(
       ? checkAgainstSpec(spec, target, value, at)
       : [`${at}: unresolved ${schema.$ref}`];
   }
+  if (Array.isArray(schema.allOf)) {
+    return (schema.allOf as Json[]).flatMap((part) =>
+      checkAgainstSpec(spec, part, value, at),
+    );
+  }
   const options = (schema.anyOf ?? schema.oneOf) as Json[] | undefined;
   if (options) {
     const tries = options.map((o) => checkAgainstSpec(spec, o, value, at));
@@ -64,16 +70,16 @@ function checkAgainstSpec(
       ? []
       : [`${at}: matches none of the allowed shapes`];
   }
-  if (value === null) {
-    return schema.nullable === true || schema.type === "null"
-      ? []
-      : [`${at}: unexpected null`];
-  }
   const types = Array.isArray(schema.type)
     ? (schema.type as string[])
     : schema.type
       ? [schema.type as string]
       : [];
+  if (value === null) {
+    return schema.nullable === true || types.includes("null")
+      ? []
+      : [`${at}: unexpected null`];
+  }
   const actual = Array.isArray(value) ? "array" : typeof value;
   if (
     types.length &&
@@ -176,10 +182,21 @@ beforeAll(async () => {
   await step("confirmPasswordReset", () =>
     api.confirmPasswordReset({
       token: "mock-reset-token",
-      password: "another-mock-password",
+      new_password: "another-mock-password",
     }),
   );
   await step("logout", () => api.logout());
+
+  // Staff who have not set up an authenticator: login answers with a setup token.
+  const setup = await api.login({
+    email: "gina.lopez@example.test",
+    password: MOCK_PASSWORD,
+  });
+  if (!("setup_token" in setup)) throw new Error("expected MfaSetupRequired");
+  await step("enrollMfa", () => api.enrollMfa(setup.setup_token));
+  await step("confirmMfa", () =>
+    api.confirmMfa({ totp: MOCK_TOTP }, setup.setup_token),
+  );
 
   as("u-cust-1");
   await step("me", () => api.me());
@@ -198,12 +215,14 @@ beforeAll(async () => {
     ).id;
   });
   as("u-staff-1");
+  await step("getLicence", () => api.getLicence(licenceId));
   await step("verifyLicence", () =>
     api.verifyLicence(licenceId, { decision: "VERIFIED" }),
   );
 
   as(null);
   await step("branches", () => api.branches());
+  await step("rates", () => api.rates());
   await step("vehicles", () => api.vehicles({ branch: "Makati" }));
   await step("vehicle", () => api.vehicle(1));
   await step("availability", () =>
@@ -220,7 +239,7 @@ beforeAll(async () => {
     api.createVehicle({
       plate: "YB-0099",
       vehicle_class: "FAMILY_SUV",
-      branch: "Pasig",
+      branch: "NAIA Terminal 3",
       daily_rate: 2500,
       seats: 7,
       transmission: "AUTOMATIC",
@@ -312,18 +331,7 @@ describe("fixtures and mock responses parse with their zod schemas", () => {
     for (const b of BRANCHES) expect(BranchSchema.parse(b)).toEqual(b);
     for (const v of makeVehicles()) expect(VehicleSchema.parse(v)).toEqual(v);
     for (const u of makeUsers()) {
-      expect(() =>
-        MeSchema.parse({
-          user_id: u.user_id,
-          email: u.email,
-          name: u.name,
-          mobile: u.mobile,
-          roles: u.roles,
-          branch_id: u.branch_id,
-          mfa_enabled: u.mfa_enabled,
-          licence: u.licence,
-        }),
-      ).not.toThrow();
+      expect(() => MeSchema.parse(toMe(u))).not.toThrow();
     }
   });
 
@@ -381,6 +389,36 @@ describe("openapi checker", () => {
       "$.id: expected string, got number",
     ]);
   });
+
+  it("treats a type array containing null as nullable (OpenAPI 3.1)", () => {
+    const schema = { type: ["string", "null"] };
+    expect(checkAgainstSpec(spec, schema, null)).toEqual([]);
+    expect(checkAgainstSpec(spec, schema, "x")).toEqual([]);
+    expect(checkAgainstSpec(spec, { type: ["string"] }, null)).toEqual([
+      "$: unexpected null",
+    ]);
+  });
+
+  it("requires a value to pass every part of allOf", () => {
+    const schema = {
+      allOf: [
+        {
+          type: "object",
+          required: ["a"],
+          properties: { a: { type: "string" } },
+        },
+        {
+          type: "object",
+          required: ["b"],
+          properties: { b: { type: "number" } },
+        },
+      ],
+    };
+    expect(checkAgainstSpec(spec, schema, { a: "x", b: 1 })).toEqual([]);
+    expect(checkAgainstSpec(spec, schema, { a: "x" })).toEqual([
+      "$.b: missing",
+    ]);
+  });
 });
 
 // ---- comparison with the backend's published contract (B1) ----
@@ -407,25 +445,49 @@ describe("openapi.v1.json", () => {
       for (const e of ENDPOINTS) {
         const op = byPath.get(norm(e.path))?.[e.method.toLowerCase()] as
           Json | undefined;
+        if (e.status === "DRAFT") {
+          if (op)
+            problems.push(
+              `${e.method} ${e.path}: in openapi.v1.json, mark it LIVE`,
+            );
+          continue;
+        }
         if (!op) {
           problems.push(`${e.method} ${e.path}: not in openapi.v1.json`);
           continue;
         }
-        if (e.status !== "LIVE") continue;
-        const content = (
-          (op.responses as Json | undefined)?.[String(e.success)] as
-            Json | undefined
-        )?.content as Json | undefined;
+        const response = (op.responses as Json | undefined)?.[
+          String(e.success)
+        ] as Json | undefined;
+        const content = response?.content as Json | undefined;
         const schema = (content?.["application/json"] as Json | undefined)
           ?.schema as Json | undefined;
         if (!schema) {
-          problems.push(
-            `${e.method} ${e.path}: no ${e.success} JSON response in openapi.v1.json`,
-          );
+          // A bodiless success (204) is fine when the spec lists that status and the mock sent no body.
+          if (!(response && bodies[e.id] === undefined))
+            problems.push(
+              `${e.method} ${e.path}: no ${e.success} JSON response in openapi.v1.json`,
+            );
           continue;
         }
         for (const err of checkAgainstSpec(spec, schema, bodies[e.id]))
           problems.push(`${e.method} ${e.path}: ${err}`);
+      }
+
+      // Every browser-facing spec operation needs a table row (the webhook is server-to-server).
+      const tableKeys = new Set(
+        ENDPOINTS.map((e) => `${e.method} ${norm(e.path)}`),
+      );
+      for (const [p, ops] of Object.entries(paths)) {
+        for (const method of Object.keys(ops)) {
+          const m = method.toUpperCase();
+          if (!["GET", "POST", "PATCH", "PUT", "DELETE"].includes(m)) continue;
+          if (m === "POST" && p === "/api/v1/webhooks/payments") continue;
+          if (!tableKeys.has(`${m} ${norm(p)}`))
+            problems.push(
+              `${m} ${p}: in openapi.v1.json but not in the endpoint table`,
+            );
+        }
       }
       expect(problems).toEqual([]);
     },

@@ -1,16 +1,21 @@
 import type { z } from "zod";
 import {
+  AcceptedSchema,
   AvailabilityResponseSchema,
   BranchSchema,
   BranchTodaySchema,
   CheckoutResponseSchema,
   InvoiceSchema,
   LicenceCreatedSchema,
+  LicenceSchema,
   LicenceVerifiedSchema,
+  LoginResponseSchema,
   MaintenanceRecordSchema,
   MeSchema,
+  MfaEnrollOutSchema,
   PresignedUrlSchema,
   QuoteSchema,
+  RateCardSchema,
   ReleaseResponseSchema,
   ReservationCreatedSchema,
   ReservationSchema,
@@ -23,7 +28,7 @@ import {
 
 export type EndpointStatus = "LIVE" | "DRAFT";
 export type EndpointSource =
-  "B0 gateway" | "B1 draft" | "B2 draft" | "B3 draft" | "B4 draft";
+  "B0 gateway" | "B1" | "B1 draft" | "B2 draft" | "B3 draft" | "B4 draft";
 
 export interface EndpointRow {
   /** Name of the client function that calls this endpoint. */
@@ -60,7 +65,7 @@ const row = (
  * Single source of truth for which endpoints the browser calls.
  * POST /webhooks/payments is deliberately absent: server-to-server only.
  * TBD endpoints (A-06, A-10, A-12..A-17) are absent: no draft exists yet.
- * GET /reservations/{id} is LIVE but its extra fields (A-08/A-09) are not yet.
+ * LIVE rows must be in openapi.v1.json and DRAFT rows must not be (contract.test.ts).
  */
 export const ENDPOINTS: readonly EndpointRow[] = [
   // Auth / account (B1 drafts)
@@ -68,55 +73,65 @@ export const ENDPOINTS: readonly EndpointRow[] = [
     "signup",
     "POST",
     "/auth/signup",
-    "DRAFT",
-    "B1 draft",
+    "LIVE",
+    "B1",
     201,
     SignupResponseSchema,
   ),
-  row(
-    "login",
-    "POST",
-    "/auth/login",
-    "DRAFT",
-    "B1 draft",
-    200,
-    TokenResponseSchema,
-  ),
+  row("login", "POST", "/auth/login", "LIVE", "B1", 200, LoginResponseSchema),
   row(
     "refresh",
     "POST",
     "/auth/refresh",
-    "DRAFT",
-    "B1 draft",
+    "LIVE",
+    "B1",
     200,
     TokenResponseSchema,
   ),
-  row("logout", "POST", "/auth/logout", "DRAFT", "B1 draft", 204, VoidSchema),
+  row("logout", "POST", "/auth/logout", "LIVE", "B1", 204, VoidSchema),
   row(
     "requestPasswordReset",
     "POST",
     "/auth/password-reset/request",
-    "DRAFT",
-    "B1 draft",
+    "LIVE",
+    "B1",
     202,
-    VoidSchema,
+    AcceptedSchema,
   ),
   row(
     "confirmPasswordReset",
     "POST",
     "/auth/password-reset/confirm",
-    "DRAFT",
-    "B1 draft",
+    "LIVE",
+    "B1",
     204,
     VoidSchema,
   ),
-  row("me", "GET", "/me", "DRAFT", "B1 draft", 200, MeSchema),
+  row(
+    "enrollMfa",
+    "POST",
+    "/auth/mfa/enroll",
+    "LIVE",
+    "B1",
+    200,
+    MfaEnrollOutSchema,
+  ),
+  row(
+    "confirmMfa",
+    "POST",
+    "/auth/mfa/confirm",
+    "LIVE",
+    "B1",
+    200,
+    TokenResponseSchema,
+  ),
+  row("me", "GET", "/me", "LIVE", "B1", 200, MeSchema),
   row(
     "presignUpload",
     "POST",
     "/uploads/presigned-url",
-    "DRAFT",
-    "B1 draft",
+    "LIVE",
+    "B1",
     200,
     PresignedUrlSchema,
   ),
@@ -124,17 +139,18 @@ export const ENDPOINTS: readonly EndpointRow[] = [
     "submitLicence",
     "POST",
     "/licences",
-    "DRAFT",
-    "B1 draft",
+    "LIVE",
+    "B1",
     201,
     LicenceCreatedSchema,
   ),
+  row("getLicence", "GET", "/licences/{id}", "LIVE", "B1", 200, LicenceSchema),
   row(
     "verifyLicence",
     "POST",
     "/licences/{id}/verify",
-    "DRAFT",
-    "B1 draft",
+    "LIVE",
+    "B1",
     200,
     LicenceVerifiedSchema,
   ),
@@ -148,6 +164,7 @@ export const ENDPOINTS: readonly EndpointRow[] = [
     200,
     BranchSchema.array(),
   ),
+  row("rates", "GET", "/rates", "DRAFT", "B2 draft", 200, RateCardSchema),
   row(
     "vehicles",
     "GET",

@@ -20,6 +20,7 @@ import {
   MOCK_RESET_TOKEN,
   MOCK_TOTP,
   PENALTY_PER_HOUR,
+  makeRateCard,
   type MockUser,
 } from "./fixtures";
 import {
@@ -42,6 +43,8 @@ export interface MockContext {
   body: unknown;
   state: MockState;
   user: MockUser | null;
+  /** The user a mock MFA setup token belongs to (only for the two MFA calls). */
+  setupUser: MockUser | null;
 }
 export interface MockResult {
   status: number;
@@ -88,7 +91,7 @@ const calendarDate = z
 
 const fieldError = (detail: string, field: string, message: string) =>
   new Fail(422, "Check the highlighted fields", detail, {
-    errors: [{ field, message }],
+    errors: [{ field, msg: message }],
   });
 
 function parse<S extends z.ZodType>(schema: S, value: unknown): z.infer<S> {
@@ -101,7 +104,7 @@ function parse<S extends z.ZodType>(schema: S, value: unknown): z.infer<S> {
     {
       errors: r.error.issues.map((i) => ({
         field: i.path.join(".") || "body",
-        message: i.message,
+        msg: i.message,
       })),
     },
   );
@@ -117,6 +120,20 @@ function requireUser(ctx: MockContext, ...roles: Role[]): MockUser {
 }
 
 const isCustomer = (u: MockUser) => u.roles.every((r) => r === "customer");
+
+function requireSetup(ctx: MockContext): MockUser {
+  if (!ctx.setupUser)
+    throw new Fail(401, "Setup token required", "Sign in again to set up MFA.");
+  if (ctx.setupUser.mfa_enabled)
+    throw new Fail(409, "Already set up", "MFA is already enabled.");
+  return ctx.setupUser;
+}
+
+const tokenFor = (userId: string) => ({
+  access_token: `mock.${userId}`,
+  token_type: "Bearer" as const,
+  expires_in: 900,
+});
 
 function requireKey(ctx: MockContext): string {
   const key = ctx.headers["idempotency-key"];
@@ -238,14 +255,16 @@ function computeQuote(
   };
 }
 
-function toMe(u: MockUser): Me {
+/** The spec's Me: one role (the first), the branch name instead of an id. */
+export function toMe(u: MockUser): Me {
   return {
     user_id: u.user_id,
     email: u.email,
+    role: u.roles[0],
+    branch: BRANCHES.find((b) => b.id === u.branch_id)?.name ?? null,
     name: u.name,
     mobile: u.mobile,
-    roles: u.roles,
-    branch_id: u.branch_id,
+    address: u.address,
     mfa_enabled: u.mfa_enabled,
     licence: u.licence,
   };
@@ -253,12 +272,15 @@ function toMe(u: MockUser): Me {
 
 function view(s: MockState, r: ReservationRec): Reservation {
   return {
-    reservation_id: r.id,
+    id: r.id,
+    vehicle_id: r.vehicle_id,
+    customer_id: r.customer_id,
+    start_at: r.start,
+    end_at: r.end,
     status: effectiveStatus(r, s.now()),
     amount: r.amount,
-    vehicle_id: r.vehicle_id,
-    start: r.start,
-    end: r.end,
+    created_at: r.created_at,
+    branch: findVehicle(s, r.vehicle_id).branch,
     invoice_id: r.invoice_id,
     return_branch: r.return_branch,
     hold_expires_at: r.hold_expires_at,
@@ -308,11 +330,20 @@ const rangeSchema = z.object({
   return_branch: z.string().min(1),
 });
 
-function checkRange(body: z.infer<typeof rangeSchema>) {
+// A reservation may leave the return branch out (the server ignores it today).
+const reserveSchema = rangeSchema.extend({
+  return_branch: z.string().min(1).optional(),
+});
+
+function checkRange(body: {
+  start: string;
+  end: string;
+  return_branch?: string;
+}) {
   if (Date.parse(body.end) <= Date.parse(body.start)) {
     throw fieldError("End must be after start.", "end", "must be after start");
   }
-  if (!branchByName(body.return_branch)) {
+  if (body.return_branch && !branchByName(body.return_branch)) {
     throw fieldError(
       "Unknown return branch.",
       "return_branch",
@@ -340,6 +371,7 @@ export const handlers: Record<string, Handler> = {
         password: z.string().min(8),
         name: z.string().min(1),
         mobile: z.string().min(7),
+        address: z.string().nullish(),
         consent: z.literal(true, { error: "consent is required" }),
       }),
       ctx.body,
@@ -358,11 +390,13 @@ export const handlers: Record<string, Handler> = {
       email: b.email,
       name: b.name,
       mobile: b.mobile,
+      address: b.address ?? null,
       roles: ["customer"],
       branch_id: null,
       mfa_enabled: false,
       password: b.password,
       licence: null,
+      licenceInfo: null,
     });
     return ok({ user_id }, 201);
   },
@@ -381,6 +415,13 @@ export const handlers: Record<string, Handler> = {
       (x) => x.email.toLowerCase() === b.email.toLowerCase(),
     );
     if (!u || u.password !== b.password) throw genericLogin();
+    if (!isCustomer(u) && !u.mfa_enabled) {
+      return ok({
+        mfa_setup_required: true,
+        setup_token: `mock-setup.${u.user_id}`,
+        expires_in: 300,
+      });
+    }
     if (u.mfa_enabled) {
       if (!b.totp) {
         throw new Fail(
@@ -395,13 +436,13 @@ export const handlers: Record<string, Handler> = {
       if (b.totp !== MOCK_TOTP) throw genericLogin();
     }
     s.refreshUserId = u.user_id;
-    return ok({ access_token: `mock.${u.user_id}`, expires_in: 900 });
+    return ok(tokenFor(u.user_id));
   },
 
   "POST /auth/refresh": (ctx) => {
     const id = ctx.state.refreshUserId;
     if (!id) throw new Fail(401, "Session ended", "Sign in again.");
-    return ok({ access_token: `mock.${id}`, expires_in: 900 });
+    return ok(tokenFor(id));
   },
 
   "POST /auth/logout": (ctx) => {
@@ -412,12 +453,12 @@ export const handlers: Record<string, Handler> = {
   "POST /auth/password-reset/request": (ctx) => {
     const b = parse(z.object({ email: z.string().min(1) }), ctx.body);
     ctx.state.resetEmail = b.email.toLowerCase(); // always 202: never reveals if the email exists
-    return noContent(202);
+    return ok({ accepted: true }, 202);
   },
 
   "POST /auth/password-reset/confirm": (ctx) => {
     const b = parse(
-      z.object({ token: z.string().min(1), password: z.string().min(8) }),
+      z.object({ token: z.string().min(1), new_password: z.string().min(8) }),
       ctx.body,
     );
     const s = ctx.state;
@@ -429,8 +470,26 @@ export const handlers: Record<string, Handler> = {
       );
     }
     const u = s.users.find((x) => x.email.toLowerCase() === s.resetEmail);
-    if (u) u.password = b.password;
+    if (u) u.password = b.new_password;
     return noContent();
+  },
+
+  "POST /auth/mfa/enroll": (ctx) => {
+    const u = requireSetup(ctx);
+    return ok({
+      otpauth_uri: `otpauth://totp/YB%20Rentals:${encodeURIComponent(u.email)}?secret=MOCKSECRETBASE32&issuer=YB%20Rentals`,
+      secret: "MOCKSECRETBASE32",
+    });
+  },
+
+  "POST /auth/mfa/confirm": (ctx) => {
+    const u = requireSetup(ctx);
+    const b = parse(z.object({ totp: z.string().regex(/^\d{6}$/) }), ctx.body);
+    if (b.totp !== MOCK_TOTP)
+      throw new Fail(401, "Code not valid", "Check the code and try again.");
+    u.mfa_enabled = true;
+    ctx.state.refreshUserId = u.user_id;
+    return ok(tokenFor(u.user_id));
   },
 
   "GET /me": (ctx) => ok(toMe(requireUser(ctx))),
@@ -446,7 +505,8 @@ export const handlers: Record<string, Handler> = {
     );
     const key = `${b.kind}/${crypto.randomUUID()}`;
     return ok({
-      url: `https://uploads.example.test/${key}?signature=mock`,
+      url: "https://uploads.example.test/",
+      fields: { key, policy: "mock", signature: "mock" },
       key,
       expires_in: 300,
     });
@@ -470,8 +530,42 @@ export const handlers: Record<string, Handler> = {
       );
     }
     const id = `lic-${crypto.randomUUID()}`;
-    u.licence = { id, status: "PENDING", expiry: b.expiry };
+    u.licence = { id, status: "PENDING", expiry: b.expiry, reason: null };
+    u.licenceInfo = {
+      number: b.number,
+      created_at: toIso(ctx.state.now()),
+      verified_at: null,
+    };
     return ok({ id, status: "PENDING" }, 201);
+  },
+
+  "GET /licences/{id}": (ctx) => {
+    const viewer = requireUser(ctx);
+    const owner = ctx.state.users.find((x) => x.licence?.id === ctx.params.id);
+    const isStaff = viewer.roles.includes("branch_staff");
+    if (!owner?.licence || !owner.licenceInfo) {
+      throw new Fail(404, "Licence not found");
+    }
+    if (owner.user_id !== viewer.user_id && !isStaff) {
+      throw new Fail(404, "Licence not found");
+    }
+    const { number, created_at, verified_at } = owner.licenceInfo;
+    return ok({
+      id: owner.licence.id,
+      user_id: owner.user_id,
+      status: owner.licence.status,
+      expiry: owner.licence.expiry,
+      reason: owner.licence.reason,
+      created_at,
+      verified_at,
+      number_last4: number.slice(-4),
+      ...(isStaff
+        ? {
+            number,
+            image_url: `https://uploads.example.test/licence/${owner.licence.id}?signature=mock`,
+          }
+        : {}),
+    });
   },
 
   "POST /licences/{id}/verify": (ctx) => {
@@ -492,16 +586,16 @@ export const handlers: Record<string, Handler> = {
         "required when rejecting",
       );
     }
-    const reason = b.decision === "REJECTED" ? b.reason : undefined;
+    const reason = b.decision === "REJECTED" ? (b.reason ?? null) : null;
     owner.licence = { ...owner.licence, status: b.decision, reason };
-    return ok({
-      id: owner.licence.id,
-      status: b.decision,
-      ...(reason ? { reason } : {}),
-    });
+    if (owner.licenceInfo)
+      owner.licenceInfo.verified_at = toIso(ctx.state.now());
+    return ok({ id: owner.licence.id, status: b.decision });
   },
 
   "GET /branches": () => ok(BRANCHES),
+
+  "GET /rates": () => ok(makeRateCard()),
 
   "GET /vehicles": (ctx) => {
     const cls = ctx.query.class;
@@ -570,7 +664,7 @@ export const handlers: Record<string, Handler> = {
         {
           errors: ["start", "end"]
             .filter((f) => !ctx.query[f])
-            .map((field) => ({ field, message: "required" })),
+            .map((field) => ({ field, msg: "required" })),
         },
       );
     }
@@ -622,7 +716,7 @@ export const handlers: Record<string, Handler> = {
   "POST /reservations": (ctx) => {
     const user = requireUser(ctx, "customer");
     const key = requireKey(ctx);
-    const b = parse(rangeSchema, ctx.body);
+    const b = parse(reserveSchema, ctx.body);
     const replay = replayFor(ctx, user, key, b);
     if (replay) return replay;
     checkRange(b);
@@ -641,7 +735,8 @@ export const handlers: Record<string, Handler> = {
         },
       );
     }
-    const q = computeQuote(v, startMs, endMs, b.return_branch);
+    const returnBranch = b.return_branch ?? v.branch;
+    const q = computeQuote(v, startMs, endMs, returnBranch);
     const id = crypto.randomUUID();
     const invoiceId = crypto.randomUUID();
     s.reservations.set(id, {
@@ -652,7 +747,8 @@ export const handlers: Record<string, Handler> = {
       end: b.end,
       status: "PENDING_PAYMENT",
       amount: q.amount,
-      return_branch: b.return_branch,
+      created_at: toIso(s.now()),
+      return_branch: returnBranch,
       hold_expires_at: toIso(s.now() + HOLD_MINUTES * 60_000),
       invoice_id: invoiceId,
     });
@@ -761,7 +857,7 @@ export const handlers: Record<string, Handler> = {
     const extra = q.amount - r.amount;
     const inv = s.invoices.get(r.invoice_id)!;
     if (extra > 0) {
-      inv.lines.push({ label: "Extra days", amount: extra });
+      (inv.lines ??= []).push({ label: "Extra days", amount: extra });
       inv.amount += extra;
       if (inv.status === "PAID") {
         inv.status = "PENDING"; // balance due for the extension
@@ -801,7 +897,10 @@ export const handlers: Record<string, Handler> = {
         "larger than the invoice",
       );
     }
-    inv.lines.push({ label: `Waived: ${b.reason}`, amount: -b.amount });
+    (inv.lines ??= []).push({
+      label: `Waived: ${b.reason}`,
+      amount: -b.amount,
+    });
     inv.amount -= b.amount;
     return ok(inv);
   },
@@ -950,7 +1049,7 @@ export const handlers: Record<string, Handler> = {
     const penalty = hoursLate * rate;
     const inv = s.invoices.get(r.invoice_id)!;
     if (penalty > 0) {
-      inv.lines.push({
+      (inv.lines ??= []).push({
         label: `Late return, ${hoursLate} ${hoursLate === 1 ? "hour" : "hours"} at ${money(rate)} an hour`,
         amount: penalty,
       });

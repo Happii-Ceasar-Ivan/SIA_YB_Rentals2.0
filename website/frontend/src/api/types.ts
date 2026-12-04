@@ -58,6 +58,8 @@ export interface Problem {
   status: number;
   detail: string;
   instance?: string;
+  errors?: { field: string; msg: string }[];
+  mfa_required?: boolean;
   [extra: string]: unknown;
 }
 
@@ -68,6 +70,7 @@ export interface SignupRequest {
   password: string;
   name: string;
   mobile: string;
+  address?: string | null;
   consent: true;
 }
 export interface LoginRequest {
@@ -80,7 +83,10 @@ export interface PasswordResetRequest {
 }
 export interface PasswordResetConfirm {
   token: string;
-  password: string;
+  new_password: string;
+}
+export interface TotpRequest {
+  totp: string;
 }
 export interface PresignedUrlRequest {
   kind: "licence" | "rental_photo";
@@ -125,7 +131,9 @@ export interface QuoteRequest {
   return_branch: string;
 }
 /** A-18: no customer_id; the server takes the customer from the token. */
-export type ReserveRequest = QuoteRequest;
+export type ReserveRequest = Omit<QuoteRequest, "return_branch"> & {
+  return_branch?: string;
+};
 export interface ExtendRequest {
   new_end: string;
 }
@@ -152,6 +160,7 @@ export interface MaintenanceCreateRequest {
 export type {
   // inferred response types
   Branch,
+  RateCard,
   Vehicle,
   AvailabilityResponse,
   Quote,
@@ -161,8 +170,13 @@ export type {
   CheckoutResponse,
   Me,
   TokenResponse,
+  Accepted,
+  MfaSetupRequired,
+  LoginResponse,
+  MfaEnrollOut,
   SignupResponse,
   PresignedUrl,
+  Licence,
   LicenceCreated,
   LicenceVerified,
   DeskItem,

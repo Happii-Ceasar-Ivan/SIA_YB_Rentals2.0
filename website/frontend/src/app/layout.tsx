@@ -16,7 +16,11 @@ const publicSans = Public_Sans({
 import { SwRegister } from "./sw-register";
 
 export const metadata: Metadata = {
-  title: "YB Rental",
+  title: { default: "YB Rental", template: "%s · YB Rental" },
+  description:
+    "Cars by the day at three Metro Manila branches, with rates posted like a roadside price pylon.",
+  // Placeholder PWA icon (F0); stops the browser asking for /favicon.ico.
+  icons: { icon: "/icons/icon-192.png" },
 };
 
 export default function RootLayout({
