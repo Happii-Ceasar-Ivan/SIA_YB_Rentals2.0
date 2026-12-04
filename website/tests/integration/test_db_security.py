@@ -8,7 +8,7 @@ from helpers import ENV, POC, psql
 
 SCHEMAS = ("booking", "billing", "notification")
 ROLE_ENV = {"booking_svc": "BOOKING_DB_PASSWORD", "billing_svc": "BILLING_DB_PASSWORD",
-            "notification_svc": "NOTIFICATION_DB_PASSWORD"}
+            "notification_svc": "NOTIFICATION_DB_PASSWORD", "customer_svc": "CUSTOMER_DB_PASSWORD"}
 
 
 def as_role(role: str, sql: str) -> subprocess.CompletedProcess:
@@ -42,7 +42,8 @@ def test_rls_enabled_and_forced_on_every_table():
 def test_service_roles_are_not_privileged():
     out = psql("""SELECT string_agg(rolname || ':' || rolsuper || rolcreaterole || rolcreatedb || rolbypassrls, ',' ORDER BY rolname)
                   FROM pg_roles WHERE rolname LIKE '%\\_svc'""")
-    assert out == "billing_svc:falsefalsefalsefalse,booking_svc:falsefalsefalsefalse,notification_svc:falsefalsefalsefalse"
+    assert out == ("billing_svc:falsefalsefalsefalse,booking_svc:falsefalsefalsefalse,"
+                   "customer_svc:falsefalsefalsefalse,notification_svc:falsefalsefalsefalse")   # B1 adds customer_svc
 
 
 @pytest.mark.parametrize("role,other", [("booking_svc", "billing.invoices"),
@@ -96,3 +97,50 @@ def test_integrity_constraints_still_there():
     out = psql("""SELECT string_agg(conname || ':' || contype::text, ',' ORDER BY conname) FROM pg_constraint
                   WHERE conname IN ('no_double_booking', 'payments_gateway_ref_key', 'invoices_reservation_id_key')""")
     assert out == "invoices_reservation_id_key:u,no_double_booking:x,payments_gateway_ref_key:u"
+
+
+# ---- B1: customer schema -------------------------------------------------------------------
+def test_customer_schema_rls_forced_on_every_table():
+    rows = psql("""SELECT c.relname || ':' || c.relrowsecurity || ':' || c.relforcerowsecurity
+                   FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                   WHERE c.relkind = 'r' AND n.nspname = 'customer' ORDER BY 1""").splitlines()
+    assert len(rows) == 8, rows   # users, profiles, licences, consents, refresh_tokens, password_resets, audit_log, outbox
+    assert all(r.endswith(":true:true") for r in rows), rows
+
+
+@pytest.mark.parametrize("role,sql", [
+    ("customer_svc", "SELECT count(*) FROM booking.reservations"),
+    ("customer_svc", "SELECT count(*) FROM billing.invoices"),
+    ("booking_svc", "SELECT count(*) FROM customer.users"),
+    ("billing_svc", "SELECT count(*) FROM customer.licences"),
+    ("notification_svc", "SELECT count(*) FROM customer.profiles"),
+])
+def test_customer_schema_isolated_from_other_services(role, sql):
+    denied(role, sql)
+
+
+@pytest.mark.parametrize("sql", [
+    "DELETE FROM customer.users WHERE false",
+    "TRUNCATE customer.refresh_tokens",
+    "UPDATE customer.consents SET granted = false WHERE false",
+    "DELETE FROM customer.consents WHERE false",
+    "UPDATE customer.audit_log SET action = 'x' WHERE false",
+    "CREATE TABLE customer.evil (id int)",
+    "ALTER TABLE customer.licences DISABLE ROW LEVEL SECURITY",
+])
+def test_customer_svc_cannot_delete_or_rewrite_history(sql):
+    r = as_role("customer_svc", sql)
+    assert r.returncode != 0 and ("permission denied" in r.stderr or "must be owner" in r.stderr), r.stderr
+
+
+def test_customer_scope_policy_limits_licences_and_profiles():
+    for table in ("customer.licences", "customer.profiles"):
+        n = ok("customer_svc", f"BEGIN; SET LOCAL app.customer_id = 'nobody-xyz'; "
+                               f"SELECT count(*) FROM {table}; COMMIT;").splitlines()
+        assert "0" in n, (table, n)
+
+
+def test_invoices_customer_scope_policy():
+    n = ok("billing_svc", "BEGIN; SET LOCAL app.customer_id = 'nobody-xyz'; "
+                          "SELECT count(*) FROM billing.invoices; COMMIT;").splitlines()
+    assert "0" in n, n

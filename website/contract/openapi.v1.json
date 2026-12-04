@@ -1,0 +1,3539 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "YB Rental public API",
+    "version": "1.0.0-b1",
+    "description": "Public API behind the gateway at /api/v1. Errors are application/problem+json. Roles: customer, branch_staff, fleet_admin, owner_admin. Gateway-level responses on every route: 413 body over 64 KiB, 502/504 upstream; protected routes also 401 and 403. Optional request headers `traceparent` and `X-Request-ID` are echoed back. Responses carry `Cache-Control: no-store`."
+  },
+  "servers": [
+    {
+      "url": "/"
+    }
+  ],
+  "tags": [
+    {
+      "name": "Auth"
+    },
+    {
+      "name": "Customer"
+    },
+    {
+      "name": "Booking"
+    },
+    {
+      "name": "Billing"
+    }
+  ],
+  "paths": {
+    "/api/v1/vehicles/availability": {
+      "get": {
+        "operationId": "getAvailability",
+        "summary": "List vehicles free for a date range",
+        "x-roles": [
+          "public"
+        ],
+        "description": "Vehicles with no overlapping non-cancelled reservation for `[start, end)`. `start` and `end` need a timezone offset and `end` must be after `start`, otherwise 400. Only daily rates are shown; the server computes the reservation amount.",
+        "tags": [
+          "Booking"
+        ],
+        "security": [],
+        "parameters": [
+          {
+            "name": "start",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "example": "2026-12-10T08:00:00+08:00"
+          },
+          {
+            "name": "end",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "example": "2026-12-12T08:00:00+08:00"
+          },
+          {
+            "name": "branch",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "example": "Quezon City"
+          },
+          {
+            "name": "vehicle_class",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "example": "Vios"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Available vehicles.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Availability"
+                },
+                "example": {
+                  "start": "2026-12-10T08:00:00+08:00",
+                  "end": "2026-12-12T08:00:00+08:00",
+                  "count": 1,
+                  "vehicles": [
+                    {
+                      "id": 1,
+                      "plate": "ABC 1234",
+                      "vehicle_class": "Vios",
+                      "branch": "Quezon City",
+                      "daily_rate": 1500.0
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Range invalid (no timezone, or end not after start).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Invalid range",
+                  "status": 400,
+                  "detail": "start/end need timezone and end > start"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Missing or unparsable query parameter. This route has no custom handler, so the body is FastAPI's default `{detail:[...]}`, NOT problem+json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "detail": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Upstream service unavailable (generic, no details).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Upstream unavailable",
+                  "status": 502
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Upstream timeout.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Upstream timeout",
+                  "status": 504
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/reservations": {
+      "post": {
+        "operationId": "createReservation",
+        "summary": "Create a reservation",
+        "x-roles": [
+          "customer"
+        ],
+        "description": "Requires header `Idempotency-Key` (max 128 chars). The first response for a key is stored; a repeat with the same body replays it verbatim with `Idempotent-Replay: true`; the same key with a different body returns 422. The owner is always the signed-in customer: a `customer_id` in the body is ignored through the gateway. The server computes `amount` (daily rate x days, rounded up, minimum 1 day); the browser never sends a price. `invoice_id` may be null if billing was unreachable at creation time. The double-booking guarantee is the database EXCLUDE constraint (overlap gives 409).",
+        "tags": [
+          "Booking"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "example": "b1f0c9a2-7d3e-4a55-8c1f-2e9d6a4b7c10"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReservationIn"
+              },
+              "example": {
+                "vehicle_id": 1,
+                "start": "2026-12-10T08:00:00+08:00",
+                "end": "2026-12-12T08:00:00+08:00"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created (or replayed: then header `Idempotent-Replay: true`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Reservation"
+                },
+                "example": {
+                  "reservation_id": "3f2b8c1e-5a47-4d0e-9b6a-1c2d3e4f5a6b",
+                  "status": "PENDING_PAYMENT",
+                  "amount": 3000.0,
+                  "vehicle_id": 1,
+                  "start": "2026-12-10T08:00:00+08:00",
+                  "end": "2026-12-12T08:00:00+08:00",
+                  "invoice_id": "7a1d9e22-4c5b-4f8a-8e31-0b9c7d6e5f40"
+                }
+              }
+            },
+            "headers": {
+              "Idempotent-Replay": {
+                "description": "`true` only when this is a replay of an earlier response.",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "true"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Missing Idempotency-Key header.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Missing Idempotency-Key",
+                  "status": 400,
+                  "detail": "Send an Idempotency-Key header"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Vehicle does not exist.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Vehicle not found",
+                  "status": 404,
+                  "detail": "vehicle_id 99 does not exist"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The vehicle has an overlapping reservation for these dates. Extra members `vehicle_id` and `lock_used` may be present.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Vehicle already booked",
+                  "status": 409,
+                  "detail": "The vehicle has an overlapping reservation for these dates",
+                  "vehicle_id": 1,
+                  "lock_used": true
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error (end not after start, missing timezone offset, bad body) or Idempotency-Key reused with a different body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Invalid request",
+                  "status": 422,
+                  "detail": "One or more fields are invalid",
+                  "errors": [
+                    {
+                      "field": "mobile",
+                      "msg": "String should match pattern"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body larger than 64 KiB (gateway limit).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Request body too large",
+                  "status": 413
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, malformed or expired bearer token. Header `WWW-Authenticate: Bearer`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Unauthorised",
+                  "status": 401
+                }
+              }
+            },
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string",
+                  "example": "Bearer"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but the role is not allowed for this route.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Forbidden",
+                  "status": 403
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Upstream service unavailable (generic, no details).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Upstream unavailable",
+                  "status": 502
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Upstream timeout.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Upstream timeout",
+                  "status": 504
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/reservations/{id}": {
+      "get": {
+        "operationId": "getReservation",
+        "summary": "Get one reservation",
+        "x-roles": [
+          "customer",
+          "branch_staff",
+          "fleet_admin",
+          "owner_admin"
+        ],
+        "description": "A customer sees only their own reservations; staff are limited by branch (shared.authz can_read). Not found and not allowed both return 404.",
+        "tags": [
+          "Booking"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The reservation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReservationDetail"
+                },
+                "example": {
+                  "id": "3f2b8c1e-5a47-4d0e-9b6a-1c2d3e4f5a6b",
+                  "vehicle_id": 1,
+                  "customer_id": "c4e5d6f7-1a2b-4c3d-9e8f-a1b2c3d4e5f6",
+                  "start_at": "2026-12-10T08:00:00+08:00",
+                  "end_at": "2026-12-12T08:00:00+08:00",
+                  "status": "PENDING_PAYMENT",
+                  "amount": 3000.0,
+                  "created_at": "2026-12-04T09:15:00+08:00",
+                  "branch": "Quezon City"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not allowed (another customer's record also returns 404, so existence never leaks).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Reservation not found",
+                  "status": 404
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, malformed or expired bearer token. Header `WWW-Authenticate: Bearer`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Unauthorised",
+                  "status": 401
+                }
+              }
+            },
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string",
+                  "example": "Bearer"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but the role is not allowed for this route.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Forbidden",
+                  "status": 403
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Upstream service unavailable (generic, no details).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Upstream unavailable",
+                  "status": 502
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Upstream timeout.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Upstream timeout",
+                  "status": 504
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/invoices/{id}": {
+      "get": {
+        "operationId": "getInvoice",
+        "summary": "Get one invoice",
+        "x-roles": [
+          "customer",
+          "branch_staff",
+          "fleet_admin",
+          "owner_admin"
+        ],
+        "description": "Same ownership rule as reservations: customers see only their own invoices, staff by branch; anything else is 404.",
+        "tags": [
+          "Billing"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The invoice and its payments.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Invoice"
+                },
+                "example": {
+                  "invoice_id": "7a1d9e22-4c5b-4f8a-8e31-0b9c7d6e5f40",
+                  "reservation_id": "3f2b8c1e-5a47-4d0e-9b6a-1c2d3e4f5a6b",
+                  "amount": 3000.0,
+                  "status": "PAID",
+                  "paid_at": "2026-12-04T09:20:00+08:00",
+                  "payments": [
+                    {
+                      "gateway_ref": "GW-20261204-0001",
+                      "amount": 3000.0,
+                      "provider": "GCASH",
+                      "received_at": "2026-12-04T09:20:00+08:00"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found or not allowed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Invoice not found",
+                  "status": 404
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, malformed or expired bearer token. Header `WWW-Authenticate: Bearer`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Unauthorised",
+                  "status": 401
+                }
+              }
+            },
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string",
+                  "example": "Bearer"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but the role is not allowed for this route.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Forbidden",
+                  "status": 403
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Upstream service unavailable (generic, no details).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Upstream unavailable",
+                  "status": 502
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Upstream timeout.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Upstream timeout",
+                  "status": 504
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/webhooks/payments": {
+      "post": {
+        "operationId": "receivePaymentWebhook",
+        "summary": "Payment provider callback (provider only, not for the browser)",
+        "x-roles": [
+          "public"
+        ],
+        "description": "Called by the payment provider, never by the website; the frontend must not call this. No bearer token; protection is the `X-Signature` header = hex(HMAC-SHA256(raw body, shared secret)), checked in constant time before the body is parsed. `gatewayRef` is unique, so duplicates have no second effect. Only `status: SUCCESS` changes state; any other status is acknowledged and ignored.",
+        "tags": [
+          "Billing"
+        ],
+        "security": [],
+        "parameters": [
+          {
+            "name": "X-Signature",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "<hex HMAC-SHA256 of body>"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PaymentWebhookIn"
+              },
+              "example": {
+                "gatewayRef": "GW-20261204-0001",
+                "invoice_id": "7a1d9e22-4c5b-4f8a-8e31-0b9c7d6e5f40",
+                "amount": 3000.0,
+                "provider": "GCASH",
+                "status": "SUCCESS"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Accepted. Shape varies: first success gives `invoice_status: PAID`; a duplicate gives `duplicate: true`; an already-paid invoice with a new ref gives `already_paid: true`; a non-SUCCESS status gives `ignored`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookAck"
+                },
+                "example": {
+                  "accepted": true,
+                  "duplicate": false,
+                  "gatewayRef": "GW-20261204-0001",
+                  "invoice_status": "PAID"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Body fails validation after the signature passed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Invalid webhook body",
+                  "status": 400
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong X-Signature.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Invalid signature",
+                  "status": 401,
+                  "detail": "X-Signature does not match the request body"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Invoice not found.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Invoice not found",
+                  "status": 404
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Paid amount differs from the invoice amount (payment row kept for audit, invoice stays PENDING).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Amount mismatch",
+                  "status": 422,
+                  "detail": "invoice amount 3000.00 != paid 2500"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body larger than 64 KiB (gateway limit).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Request body too large",
+                  "status": 413
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Upstream service unavailable (generic, no details).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Upstream unavailable",
+                  "status": 502
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Upstream timeout.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Upstream timeout",
+                  "status": 504
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/signup": {
+      "post": {
+        "operationId": "signup",
+        "summary": "Create a customer account",
+        "x-roles": [
+          "public"
+        ],
+        "description": "Requires `consent: true` (privacy notice, RA 10173), otherwise 422. Rate limited per IP (429 with Retry-After). Always creates role `customer`. Does not sign the user in.",
+        "tags": [
+          "Auth"
+        ],
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignupIn"
+              },
+              "example": {
+                "email": "ana@example.com",
+                "password": "correct horse battery",
+                "name": "Ana Reyes",
+                "mobile": "09171234567",
+                "address": "12 Sample St, Quezon City",
+                "consent": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Account created.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignupOut"
+                },
+                "example": {
+                  "user_id": "c4e5d6f7-1a2b-4c3d-9e8f-a1b2c3d4e5f6"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Email already registered.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Email already registered",
+                  "status": 409,
+                  "detail": "Log in or reset your password"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error. `errors` lists `{field, msg}`; submitted values are never echoed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Invalid request",
+                  "status": 422,
+                  "detail": "One or more fields are invalid",
+                  "errors": [
+                    {
+                      "field": "mobile",
+                      "msg": "String should match pattern"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Too many attempts",
+                  "status": 429,
+                  "detail": "Try again later"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait.",
+                "schema": {
+                  "type": "integer"
+                },
+                "example": 900
+              }
+            }
+          },
+          "413": {
+            "description": "Request body larger than 64 KiB (gateway limit).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Request body too large",
+                  "status": 413
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Upstream service unavailable (generic, no details).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Upstream unavailable",
+                  "status": 502
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Upstream timeout.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Upstream timeout",
+                  "status": 504
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/login": {
+      "post": {
+        "operationId": "login",
+        "summary": "Log in",
+        "x-roles": [
+          "public"
+        ],
+        "description": "Success returns the access JWT (EdDSA, 15 min) in the body and sets cookies. Cookies: `yb_refresh` is httpOnly, Secure, SameSite=Strict, Path=/api/v1/auth (browser JS cannot read it); `yb_csrf` is readable by JS, Secure, SameSite=Strict, Path=/. Keep the access token in memory only. Staff and admins need TOTP: if MFA is not enabled yet the 200 body is `MfaSetupRequired` (no cookies, no access token; use `setup_token` as bearer on the MFA routes); if enabled and `totp` is missing the response is 401 with `mfa_required: true`. Wrong email, password, status or TOTP all return the same generic 401. Rate limited per IP+email (429 + Retry-After).",
+        "tags": [
+          "Auth"
+        ],
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginIn"
+              },
+              "example": {
+                "email": "ana@example.com",
+                "password": "correct horse battery"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Signed in (TokenResponse, sets cookies) or MFA enrolment needed (MfaSetupRequired, no cookies).",
+            "headers": {
+              "Set-Cookie": {
+                "description": "Two cookies. `yb_refresh`: httpOnly, Secure, SameSite=Strict, Path=/api/v1/auth. `yb_csrf`: readable by JS (not httpOnly), Secure, SameSite=Strict, Path=/. Copy the `yb_csrf` value into the `X-CSRF-Token` header for refresh and logout.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/TokenResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MfaSetupRequired"
+                    }
+                  ]
+                },
+                "example": {
+                  "access_token": "eyJhbGciOiJFZERTQSJ9.example.payload",
+                  "token_type": "Bearer",
+                  "expires_in": 900
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid email or password (generic), or `mfa_required: true` when a staff TOTP code is needed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "MFA code required",
+                  "status": 401,
+                  "detail": "Enter the code from your authenticator app",
+                  "mfa_required": true
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error. `errors` lists `{field, msg}`; submitted values are never echoed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Invalid request",
+                  "status": 422,
+                  "detail": "One or more fields are invalid",
+                  "errors": [
+                    {
+                      "field": "mobile",
+                      "msg": "String should match pattern"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Too many attempts",
+                  "status": 429,
+                  "detail": "Try again later"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait.",
+                "schema": {
+                  "type": "integer"
+                },
+                "example": 900
+              }
+            }
+          },
+          "413": {
+            "description": "Request body larger than 64 KiB (gateway limit).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Request body too large",
+                  "status": 413
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Upstream service unavailable (generic, no details).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Upstream unavailable",
+                  "status": 502
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Upstream timeout.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Upstream timeout",
+                  "status": 504
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/refresh": {
+      "post": {
+        "operationId": "refreshSession",
+        "summary": "Rotate the refresh token, get a new access token",
+        "x-roles": [
+          "public"
+        ],
+        "description": "Needs the `yb_refresh` cookie (sent automatically with credentials) AND header `X-CSRF-Token` equal to the `yb_csrf` cookie (double submit); otherwise 403. No bearer token. Rotation: the old refresh token is used up and new cookies are set (httpOnly Secure SameSite=Strict Path=/api/v1/auth for yb_refresh; JS-readable yb_csrf, Path=/). Replaying an already-used refresh token ends the whole session and returns 401 with cookies cleared. Fetch with `credentials: 'include'`.",
+        "tags": [
+          "Auth"
+        ],
+        "security": [
+          {
+            "refreshCookie": [],
+            "csrfHeader": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "New access token; new cookies set.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenResponse"
+                },
+                "example": {
+                  "access_token": "eyJhbGciOiJFZERTQSJ9.example.payload",
+                  "token_type": "Bearer",
+                  "expires_in": 900
+                }
+              }
+            },
+            "headers": {
+              "Set-Cookie": {
+                "description": "Two cookies. `yb_refresh`: httpOnly, Secure, SameSite=Strict, Path=/api/v1/auth. `yb_csrf`: readable by JS (not httpOnly), Secure, SameSite=Strict, Path=/. Copy the `yb_csrf` value into the `X-CSRF-Token` header for refresh and logout.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid/used/expired refresh token, or account inactive. Cookies are cleared.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Unauthorised",
+                  "status": 401
+                }
+              }
+            },
+            "headers": {
+              "Set-Cookie": {
+                "description": "yb_refresh and yb_csrf deleted (Max-Age=0).",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF check failed (header missing or not equal to yb_csrf cookie).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "CSRF check failed",
+                  "status": 403
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body larger than 64 KiB (gateway limit).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Request body too large",
+                  "status": 413
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Upstream service unavailable (generic, no details).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Upstream unavailable",
+                  "status": 502
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Upstream timeout.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Upstream timeout",
+                  "status": 504
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/logout": {
+      "post": {
+        "operationId": "logout",
+        "summary": "End the session",
+        "x-roles": [
+          "public"
+        ],
+        "description": "Same CSRF requirement as refresh (cookie `yb_refresh` + header `X-CSRF-Token` equal to cookie `yb_csrf`), otherwise 403. Revokes the whole session and clears both cookies (Set-Cookie with Max-Age=0). Returns 204 even if no refresh cookie was present. Forget the in-memory access token on the client.",
+        "tags": [
+          "Auth"
+        ],
+        "security": [
+          {
+            "refreshCookie": [],
+            "csrfHeader": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Logged out; cookies cleared.",
+            "headers": {
+              "Set-Cookie": {
+                "description": "yb_refresh and yb_csrf deleted.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF check failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "CSRF check failed",
+                  "status": 403
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body larger than 64 KiB (gateway limit).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Request body too large",
+                  "status": 413
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Upstream service unavailable (generic, no details).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Upstream unavailable",
+                  "status": 502
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Upstream timeout.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Upstream timeout",
+                  "status": 504
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/password-reset/request": {
+      "post": {
+        "operationId": "requestPasswordReset",
+        "summary": "Ask for a password reset email",
+        "x-roles": [
+          "public"
+        ],
+        "description": "Always answers 202 `{accepted: true}` whether or not the account exists (no enumeration). The email link is `<site>/reset-password#token=...` (token in the URL fragment), valid 30 minutes. Rate limited per IP.",
+        "tags": [
+          "Auth"
+        ],
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResetRequestIn"
+              },
+              "example": {
+                "email": "ana@example.com"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Accepted"
+                },
+                "example": {
+                  "accepted": true
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error. `errors` lists `{field, msg}`; submitted values are never echoed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Invalid request",
+                  "status": 422,
+                  "detail": "One or more fields are invalid",
+                  "errors": [
+                    {
+                      "field": "mobile",
+                      "msg": "String should match pattern"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Too many attempts",
+                  "status": 429,
+                  "detail": "Try again later"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait.",
+                "schema": {
+                  "type": "integer"
+                },
+                "example": 900
+              }
+            }
+          },
+          "413": {
+            "description": "Request body larger than 64 KiB (gateway limit).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Request body too large",
+                  "status": 413
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Upstream service unavailable (generic, no details).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Upstream unavailable",
+                  "status": 502
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Upstream timeout.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Upstream timeout",
+                  "status": 504
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/password-reset/confirm": {
+      "post": {
+        "operationId": "confirmPasswordReset",
+        "summary": "Set a new password with a reset token",
+        "x-roles": [
+          "public"
+        ],
+        "description": "Token is single use. On success all sessions of the account are revoked.",
+        "tags": [
+          "Auth"
+        ],
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResetConfirmIn"
+              },
+              "example": {
+                "token": "example-reset-token-from-email-fragment",
+                "new_password": "another long passphrase"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Password changed."
+          },
+          "400": {
+            "description": "Token invalid, used or expired.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Invalid or expired link",
+                  "status": 400,
+                  "detail": "Ask for a new reset link"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error. `errors` lists `{field, msg}`; submitted values are never echoed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Invalid request",
+                  "status": 422,
+                  "detail": "One or more fields are invalid",
+                  "errors": [
+                    {
+                      "field": "mobile",
+                      "msg": "String should match pattern"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body larger than 64 KiB (gateway limit).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Request body too large",
+                  "status": 413
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Upstream service unavailable (generic, no details).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Upstream unavailable",
+                  "status": 502
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Upstream timeout.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Upstream timeout",
+                  "status": 504
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/mfa/enroll": {
+      "post": {
+        "operationId": "enrollMfa",
+        "summary": "Start TOTP enrolment (staff and admin)",
+        "x-roles": [
+          "public"
+        ],
+        "description": "Public at the gateway because it uses the short-lived `setup_token` from the login `MfaSetupRequired` response, sent as `Authorization: Bearer <setup_token>`, NOT a normal access token. Customers get 401. The secret is shown once; add it to an authenticator app, then call confirm.",
+        "tags": [
+          "Auth"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Provisioning data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MfaEnrollOut"
+                },
+                "example": {
+                  "otpauth_uri": "otpauth://totp/YB%20Rental:desk@example.com?secret=EXAMPLEBASE32SECRET&issuer=YB%20Rental",
+                  "secret": "EXAMPLEBASE32SECRET"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, malformed or expired bearer token. Header `WWW-Authenticate: Bearer`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Unauthorised",
+                  "status": 401
+                }
+              }
+            },
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string",
+                  "example": "Bearer"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "MFA already enabled.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "MFA already enabled",
+                  "status": 409
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Upstream service unavailable (generic, no details).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Upstream unavailable",
+                  "status": 502
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Upstream timeout.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Upstream timeout",
+                  "status": 504
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/mfa/confirm": {
+      "post": {
+        "operationId": "confirmMfa",
+        "summary": "Confirm TOTP enrolment and sign in",
+        "x-roles": [
+          "public"
+        ],
+        "description": "Uses the `setup_token` as bearer (see enroll). A valid 6 digit code enables MFA and starts a session: access token in the body plus cookies (`yb_refresh` httpOnly Secure SameSite=Strict Path=/api/v1/auth; JS-readable `yb_csrf` Secure SameSite=Strict Path=/).",
+        "tags": [
+          "Auth"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TotpIn"
+              },
+              "example": {
+                "totp": "123456"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "MFA enabled, signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenResponse"
+                },
+                "example": {
+                  "access_token": "eyJhbGciOiJFZERTQSJ9.example.payload",
+                  "token_type": "Bearer",
+                  "expires_in": 900
+                }
+              }
+            },
+            "headers": {
+              "Set-Cookie": {
+                "description": "Two cookies. `yb_refresh`: httpOnly, Secure, SameSite=Strict, Path=/api/v1/auth. `yb_csrf`: readable by JS (not httpOnly), Secure, SameSite=Strict, Path=/. Copy the `yb_csrf` value into the `X-CSRF-Token` header for refresh and logout.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Setup token missing/invalid, not a staff account, or wrong code.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Invalid code",
+                  "status": 401
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "MFA already enabled, or enrolment not started.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Start MFA enrolment first",
+                  "status": 409
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error. `errors` lists `{field, msg}`; submitted values are never echoed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Invalid request",
+                  "status": 422,
+                  "detail": "One or more fields are invalid",
+                  "errors": [
+                    {
+                      "field": "mobile",
+                      "msg": "String should match pattern"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body larger than 64 KiB (gateway limit).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Request body too large",
+                  "status": 413
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Upstream service unavailable (generic, no details).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Upstream unavailable",
+                  "status": 502
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Upstream timeout.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Upstream timeout",
+                  "status": 504
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me": {
+      "get": {
+        "operationId": "getMe",
+        "summary": "Current user profile",
+        "x-roles": [
+          "customer",
+          "branch_staff",
+          "fleet_admin",
+          "owner_admin"
+        ],
+        "description": "Mobile and address are decrypted for the owner. `licence` is the most recent licence or null.",
+        "tags": [
+          "Customer"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Profile.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                },
+                "example": {
+                  "user_id": "c4e5d6f7-1a2b-4c3d-9e8f-a1b2c3d4e5f6",
+                  "email": "ana@example.com",
+                  "role": "customer",
+                  "branch": null,
+                  "name": "Ana Reyes",
+                  "mobile": "09171234567",
+                  "address": "12 Sample St, Quezon City",
+                  "mfa_enabled": false,
+                  "licence": {
+                    "id": "0d9c8b7a-6f5e-4d3c-b2a1-908172635443",
+                    "status": "PENDING",
+                    "expiry": "2028-05-31",
+                    "reason": null
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, malformed or expired bearer token. Header `WWW-Authenticate: Bearer`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Unauthorised",
+                  "status": 401
+                }
+              }
+            },
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string",
+                  "example": "Bearer"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but the role is not allowed for this route.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Forbidden",
+                  "status": 403
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Upstream service unavailable (generic, no details).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Upstream unavailable",
+                  "status": 502
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Upstream timeout.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Upstream timeout",
+                  "status": 504
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/uploads/presigned-url": {
+      "post": {
+        "operationId": "createLicenceUpload",
+        "summary": "Get a presigned upload for a licence image",
+        "x-roles": [
+          "customer"
+        ],
+        "description": "Returns an S3 presigned POST policy valid 300 s for exactly one object key. The browser then sends a `multipart/form-data` POST straight to `url` (not through the API), with every entry of `fields` as form fields and the file as the LAST part named `file`. Policy limits: 1 byte to 5 MB, `Content-Type` exactly equal to the requested type (image/jpeg, image/png or image/webp). Afterwards send `key` to POST /licences, where the server checks size and magic bytes.",
+        "tags": [
+          "Customer"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PresignIn"
+              },
+              "example": {
+                "kind": "licence",
+                "content_type": "image/jpeg"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Presigned POST.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresignedUpload"
+                },
+                "example": {
+                  "url": "http://storage.example.test/yb-uploads",
+                  "fields": {
+                    "key": "licences/c4e5d6f7-1a2b-4c3d-9e8f-a1b2c3d4e5f6/0123456789abcdef0123456789abcdef.jpg",
+                    "Content-Type": "image/jpeg",
+                    "policy": "<base64 policy>",
+                    "x-amz-algorithm": "AWS4-HMAC-SHA256",
+                    "x-amz-credential": "<credential scope>",
+                    "x-amz-date": "20261204T010000Z",
+                    "x-amz-signature": "<signature>"
+                  },
+                  "key": "licences/c4e5d6f7-1a2b-4c3d-9e8f-a1b2c3d4e5f6/0123456789abcdef0123456789abcdef.jpg",
+                  "expires_in": 300
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error. `errors` lists `{field, msg}`; submitted values are never echoed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Invalid request",
+                  "status": 422,
+                  "detail": "One or more fields are invalid",
+                  "errors": [
+                    {
+                      "field": "mobile",
+                      "msg": "String should match pattern"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body larger than 64 KiB (gateway limit).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Request body too large",
+                  "status": 413
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, malformed or expired bearer token. Header `WWW-Authenticate: Bearer`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Unauthorised",
+                  "status": 401
+                }
+              }
+            },
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string",
+                  "example": "Bearer"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but the role is not allowed for this route.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Forbidden",
+                  "status": 403
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Upstream service unavailable (generic, no details).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Upstream unavailable",
+                  "status": 502
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Upstream timeout.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Upstream timeout",
+                  "status": 504
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/licences": {
+      "post": {
+        "operationId": "addLicence",
+        "summary": "Register a driving licence",
+        "x-roles": [
+          "customer"
+        ],
+        "description": "Creates a PENDING licence. `image_key` must be a key from presigned-url, uploaded by this customer. Expiry must be in the future (Philippine date). The server checks the stored object (size, JPEG/PNG/WebP signature) and deletes it if invalid.",
+        "tags": [
+          "Customer"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LicenceIn"
+              },
+              "example": {
+                "number": "N01-23-456789",
+                "expiry": "2028-05-31",
+                "image_key": "licences/c4e5d6f7-1a2b-4c3d-9e8f-a1b2c3d4e5f6/0123456789abcdef0123456789abcdef.jpg"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Licence stored, awaiting staff review.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LicenceCreated"
+                },
+                "example": {
+                  "id": "0d9c8b7a-6f5e-4d3c-b2a1-908172635443",
+                  "status": "PENDING"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Licence number already pending or verified.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Licence already on file",
+                  "status": 409,
+                  "detail": "This licence number is already pending or verified"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error. `errors` lists `{field, msg}`; submitted values are never echoed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Invalid request",
+                  "status": 422,
+                  "detail": "One or more fields are invalid",
+                  "errors": [
+                    {
+                      "field": "mobile",
+                      "msg": "String should match pattern"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body larger than 64 KiB (gateway limit).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Request body too large",
+                  "status": 413
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, malformed or expired bearer token. Header `WWW-Authenticate: Bearer`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Unauthorised",
+                  "status": 401
+                }
+              }
+            },
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string",
+                  "example": "Bearer"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but the role is not allowed for this route.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Forbidden",
+                  "status": 403
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Upstream service unavailable (generic, no details).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Upstream unavailable",
+                  "status": 502
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Upstream timeout.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Upstream timeout",
+                  "status": 504
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/licences/{id}": {
+      "get": {
+        "operationId": "getLicence",
+        "summary": "Get a licence",
+        "x-roles": [
+          "customer",
+          "branch_staff",
+          "fleet_admin",
+          "owner_admin"
+        ],
+        "description": "Customers see only their own (others return 404) and only `number_last4`. Staff (any branch_staff, licences are not branch scoped; fleet_admin; owner_admin) can read it. Only a branch_staff reading a PENDING licence (the verification view) also receives the full `number` and a short-lived (300 s) `image_url` (LicenceStaffView); everyone else sees only `number_last4` (NFR-PRIV-002).",
+        "tags": [
+          "Customer"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Licence. Customer view shown; staff view adds `number` and `image_url`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Licence"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LicenceStaffView"
+                    }
+                  ]
+                },
+                "example": {
+                  "id": "0d9c8b7a-6f5e-4d3c-b2a1-908172635443",
+                  "user_id": "c4e5d6f7-1a2b-4c3d-9e8f-a1b2c3d4e5f6",
+                  "status": "PENDING",
+                  "expiry": "2028-05-31",
+                  "reason": null,
+                  "created_at": "2026-12-04T09:00:00+08:00",
+                  "verified_at": null,
+                  "number_last4": "6789"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found or not allowed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Licence not found",
+                  "status": 404
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, malformed or expired bearer token. Header `WWW-Authenticate: Bearer`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Unauthorised",
+                  "status": 401
+                }
+              }
+            },
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string",
+                  "example": "Bearer"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but the role is not allowed for this route.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Forbidden",
+                  "status": 403
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Upstream service unavailable (generic, no details).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Upstream unavailable",
+                  "status": 502
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Upstream timeout.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Upstream timeout",
+                  "status": 504
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/licences/{id}/verify": {
+      "post": {
+        "operationId": "verifyLicence",
+        "summary": "Approve or reject a licence",
+        "x-roles": [
+          "branch_staff"
+        ],
+        "description": "Only a PENDING licence can be decided; a second decision returns 409. REJECTED needs a `reason` of at least 3 characters. Audited.",
+        "tags": [
+          "Customer"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyIn"
+              },
+              "example": {
+                "decision": "VERIFIED"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Decision stored.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LicenceCreated"
+                },
+                "example": {
+                  "id": "0d9c8b7a-6f5e-4d3c-b2a1-908172635443",
+                  "status": "VERIFIED"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Licence not found.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Licence not found",
+                  "status": 404
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Already decided.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Licence already decided",
+                  "status": 409
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error. `errors` lists `{field, msg}`; submitted values are never echoed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Invalid request",
+                  "status": 422,
+                  "detail": "One or more fields are invalid",
+                  "errors": [
+                    {
+                      "field": "mobile",
+                      "msg": "String should match pattern"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body larger than 64 KiB (gateway limit).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Request body too large",
+                  "status": 413
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, malformed or expired bearer token. Header `WWW-Authenticate: Bearer`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Unauthorised",
+                  "status": 401
+                }
+              }
+            },
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string",
+                  "example": "Bearer"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but the role is not allowed for this route.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Forbidden",
+                  "status": 403
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Upstream service unavailable (generic, no details).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Upstream unavailable",
+                  "status": 502
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Upstream timeout.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Upstream timeout",
+                  "status": 504
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "description": "Access JWT, EdDSA, 15 minutes, issued by login / refresh / mfa confirm."
+      },
+      "refreshCookie": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "yb_refresh",
+        "description": "httpOnly, Secure, SameSite=Strict, Path=/api/v1/auth. Set by the server; the browser sends it automatically."
+      },
+      "csrfHeader": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-CSRF-Token",
+        "description": "Must equal the JS-readable `yb_csrf` cookie."
+      }
+    },
+    "schemas": {
+      "Problem": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "example": "about:blank"
+          },
+          "title": {
+            "type": "string"
+          },
+          "status": {
+            "type": "integer"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "field": {
+                  "type": "string"
+                },
+                "msg": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "field",
+                "msg"
+              ]
+            }
+          },
+          "mfa_required": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "type",
+          "title",
+          "status"
+        ],
+        "description": "Problem body, content type application/problem+json. Some routes add extra members.",
+        "additionalProperties": true
+      },
+      "Availability": {
+        "type": "object",
+        "properties": {
+          "start": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "end": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "count": {
+            "type": "integer"
+          },
+          "vehicles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AvailableVehicle"
+            }
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "count",
+          "vehicles"
+        ]
+      },
+      "AvailableVehicle": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "plate": {
+            "type": "string"
+          },
+          "vehicle_class": {
+            "type": "string",
+            "description": "Vios, Innova or Urvan."
+          },
+          "branch": {
+            "type": "string"
+          },
+          "daily_rate": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "plate",
+          "vehicle_class",
+          "branch",
+          "daily_rate"
+        ]
+      },
+      "ReservationIn": {
+        "type": "object",
+        "properties": {
+          "vehicle_id": {
+            "type": "integer",
+            "exclusiveMinimum": 0
+          },
+          "start": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Must include a timezone offset."
+          },
+          "end": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Must be after start; timezone offset required."
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "Ignored through the gateway (owner = signed-in customer). Do not send."
+          }
+        },
+        "required": [
+          "vehicle_id",
+          "start",
+          "end"
+        ]
+      },
+      "Reservation": {
+        "type": "object",
+        "properties": {
+          "reservation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "example": "PENDING_PAYMENT"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Computed by the server."
+          },
+          "vehicle_id": {
+            "type": "integer"
+          },
+          "start": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "end": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "invoice_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "B1: invoice of this reservation (null if billing was unreachable at creation)."
+          }
+        },
+        "required": [
+          "reservation_id",
+          "status",
+          "amount",
+          "vehicle_id",
+          "start",
+          "end",
+          "invoice_id"
+        ]
+      },
+      "ReservationDetail": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "vehicle_id": {
+            "type": "integer"
+          },
+          "customer_id": {
+            "type": "string"
+          },
+          "start_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "end_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "status": {
+            "type": "string",
+            "description": "PENDING_PAYMENT or CONFIRMED seen in code; CANCELLED is excluded by availability."
+          },
+          "amount": {
+            "type": "number"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "branch": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "vehicle_id",
+          "customer_id",
+          "start_at",
+          "end_at",
+          "status",
+          "amount",
+          "created_at",
+          "branch"
+        ]
+      },
+      "Payment": {
+        "type": "object",
+        "properties": {
+          "gateway_ref": {
+            "type": "string"
+          },
+          "amount": {
+            "type": "number"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "received_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "Invoice": {
+        "type": "object",
+        "properties": {
+          "invoice_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "reservation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "amount": {
+            "type": "number"
+          },
+          "status": {
+            "type": "string",
+            "description": "PENDING or PAID."
+          },
+          "paid_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "payments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Payment"
+            }
+          }
+        },
+        "required": [
+          "invoice_id",
+          "reservation_id",
+          "amount",
+          "status",
+          "paid_at",
+          "payments"
+        ]
+      },
+      "PaymentWebhookIn": {
+        "type": "object",
+        "properties": {
+          "gatewayRef": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "invoice_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "amount": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "provider": {
+            "type": "string",
+            "maxLength": 16,
+            "default": "GCASH"
+          },
+          "status": {
+            "type": "string",
+            "example": "SUCCESS"
+          }
+        },
+        "required": [
+          "gatewayRef",
+          "invoice_id",
+          "amount",
+          "status"
+        ],
+        "description": "Provider only."
+      },
+      "WebhookAck": {
+        "type": "object",
+        "properties": {
+          "accepted": {
+            "type": "boolean"
+          },
+          "duplicate": {
+            "type": "boolean"
+          },
+          "already_paid": {
+            "type": "boolean"
+          },
+          "ignored": {
+            "type": "string"
+          },
+          "gatewayRef": {
+            "type": "string"
+          },
+          "invoice_status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "accepted"
+        ]
+      },
+      "SignupIn": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email"
+          },
+          "password": {
+            "type": "string",
+            "minLength": 12,
+            "maxLength": 128
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "mobile": {
+            "type": "string",
+            "pattern": "^(\\+639|09)\\d{9}$"
+          },
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 300
+          },
+          "consent": {
+            "type": "boolean",
+            "description": "Must be true."
+          }
+        },
+        "required": [
+          "email",
+          "password",
+          "name",
+          "mobile",
+          "consent"
+        ]
+      },
+      "SignupOut": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "user_id"
+        ]
+      },
+      "LoginIn": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "maxLength": 254
+          },
+          "password": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "totp": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 6,
+            "description": "6 digit code, staff and admin only."
+          }
+        },
+        "required": [
+          "email",
+          "password"
+        ]
+      },
+      "TokenResponse": {
+        "type": "object",
+        "properties": {
+          "access_token": {
+            "type": "string",
+            "description": "JWT, EdDSA, 15 minutes. Send as `Authorization: Bearer`."
+          },
+          "token_type": {
+            "type": "string",
+            "enum": [
+              "Bearer"
+            ]
+          },
+          "expires_in": {
+            "type": "integer",
+            "description": "Seconds (900)."
+          }
+        },
+        "required": [
+          "access_token",
+          "token_type",
+          "expires_in"
+        ]
+      },
+      "MfaSetupRequired": {
+        "type": "object",
+        "properties": {
+          "mfa_setup_required": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "setup_token": {
+            "type": "string",
+            "description": "Short-lived; valid only for /auth/mfa/enroll and /auth/mfa/confirm."
+          },
+          "expires_in": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "mfa_setup_required",
+          "setup_token",
+          "expires_in"
+        ]
+      },
+      "ResetRequestIn": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "maxLength": 254
+          }
+        },
+        "required": [
+          "email"
+        ]
+      },
+      "ResetConfirmIn": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string",
+            "minLength": 20,
+            "maxLength": 100
+          },
+          "new_password": {
+            "type": "string",
+            "minLength": 12,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "token",
+          "new_password"
+        ]
+      },
+      "Accepted": {
+        "type": "object",
+        "properties": {
+          "accepted": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "accepted"
+        ]
+      },
+      "TotpIn": {
+        "type": "object",
+        "properties": {
+          "totp": {
+            "type": "string",
+            "pattern": "^\\d{6}$"
+          }
+        },
+        "required": [
+          "totp"
+        ]
+      },
+      "MfaEnrollOut": {
+        "type": "object",
+        "properties": {
+          "otpauth_uri": {
+            "type": "string"
+          },
+          "secret": {
+            "type": "string",
+            "description": "Shown once."
+          }
+        },
+        "required": [
+          "otpauth_uri",
+          "secret"
+        ]
+      },
+      "Licence": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "VERIFIED",
+              "REJECTED"
+            ]
+          },
+          "expiry": {
+            "type": "string",
+            "format": "date"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "verified_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "number_last4": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "user_id",
+          "status",
+          "expiry",
+          "reason",
+          "created_at",
+          "verified_at",
+          "number_last4"
+        ],
+        "description": "Customer view."
+      },
+      "LicenceStaffView": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Licence"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "number": {
+                "type": "string",
+                "description": "Full licence number (personal data; do not log or cache)."
+              },
+              "image_url": {
+                "type": "string",
+                "description": "Presigned GET link, valid 300 s."
+              }
+            },
+            "required": [
+              "number",
+              "image_url"
+            ]
+          }
+        ]
+      },
+      "MeLicence": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string"
+          },
+          "expiry": {
+            "type": "string",
+            "format": "date"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "Me": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "email": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "customer",
+              "branch_staff",
+              "fleet_admin",
+              "owner_admin"
+            ]
+          },
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mobile": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mfa_enabled": {
+            "type": "boolean"
+          },
+          "licence": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MeLicence"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "user_id",
+          "email",
+          "role",
+          "branch",
+          "name",
+          "mobile",
+          "address",
+          "mfa_enabled",
+          "licence"
+        ]
+      },
+      "PresignIn": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "licence"
+            ]
+          },
+          "content_type": {
+            "type": "string",
+            "enum": [
+              "image/jpeg",
+              "image/png",
+              "image/webp"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "content_type"
+        ]
+      },
+      "PresignedUpload": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "POST target (storage endpoint, not the API)."
+          },
+          "fields": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Send every entry as a multipart form field, then the file as the last part named `file`. Max 5 MB."
+          },
+          "key": {
+            "type": "string",
+            "description": "Pass to POST /licences as image_key."
+          },
+          "expires_in": {
+            "type": "integer",
+            "description": "Seconds (300)."
+          }
+        },
+        "required": [
+          "url",
+          "fields",
+          "key",
+          "expires_in"
+        ]
+      },
+      "LicenceIn": {
+        "type": "object",
+        "properties": {
+          "number": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9-]{5,20}$"
+          },
+          "expiry": {
+            "type": "string",
+            "format": "date"
+          },
+          "image_key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "number",
+          "expiry",
+          "image_key"
+        ]
+      },
+      "LicenceCreated": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "VERIFIED",
+              "REJECTED"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "status"
+        ]
+      },
+      "VerifyIn": {
+        "type": "object",
+        "properties": {
+          "decision": {
+            "type": "string",
+            "enum": [
+              "VERIFIED",
+              "REJECTED"
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 300,
+            "description": "Required (3+ chars) when REJECTED."
+          }
+        },
+        "required": [
+          "decision"
+        ]
+      }
+    }
+  }
+}

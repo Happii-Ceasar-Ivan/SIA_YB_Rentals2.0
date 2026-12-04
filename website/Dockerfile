@@ -11,6 +11,7 @@ COPY services/billing ./billing
 COPY services/mock_gateway ./mock_gateway
 COPY services/notification ./notification
 COPY services/gateway ./gateway
+COPY services/customer ./customer
 # Run as an unprivileged user, never root.
 RUN useradd --system --uid 10001 --no-create-home app
 USER app

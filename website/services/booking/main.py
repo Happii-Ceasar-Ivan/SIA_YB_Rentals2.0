@@ -28,6 +28,7 @@ from fastapi import FastAPI, Header, Query, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field, model_validator
 
+from shared.authz import BadIdentity, can_read, identity
 from shared.common import create_pool, problem
 from shared.events import EventBus
 from shared.logging import (TraceLogMiddleware, outgoing_headers, reset_context,
@@ -50,7 +51,9 @@ return 0
 
 class ReservationIn(BaseModel):
     vehicle_id: int = Field(gt=0)
-    customer_id: str = Field(min_length=1, max_length=64)
+    # B1: through the gateway the owner is the signed-in customer (X-User-Id) and any
+    # value sent here is ignored. Only service-internal callers (no identity) send it.
+    customer_id: str | None = Field(default=None, min_length=1, max_length=64)
     start: datetime
     end: datetime
 
@@ -116,6 +119,11 @@ app = FastAPI(title="YB Booking", lifespan=lifespan)
 app.add_middleware(TraceLogMiddleware)
 
 
+@app.exception_handler(BadIdentity)
+async def bad_identity(request: Request, exc: BadIdentity):
+    return problem(401, "Unauthorised")
+
+
 @app.get("/health")
 async def health():
     return {"status": "ok"}
@@ -175,10 +183,17 @@ async def _acquire_lock(vehicle_id: int) -> str | None:
 
 
 @app.post("/v1/reservations", status_code=201)
-async def create_reservation(body: ReservationIn,
+async def create_reservation(body: ReservationIn, request: Request,
                              idempotency_key: str | None = Header(default=None, max_length=128)):
     if not idempotency_key:
         return problem(400, "Missing Idempotency-Key", "Send an Idempotency-Key header")
+    ident = identity(request)
+    if not ident.internal:
+        if not ident.is_customer:
+            return problem(403, "Forbidden")
+        body = body.model_copy(update={"customer_id": ident.user_id})
+    elif body.customer_id is None:
+        return problem(422, "Missing customer_id")
     pool: asyncpg.Pool = state["pool"]
     req_hash = _request_hash(body)
 
@@ -187,7 +202,7 @@ async def create_reservation(body: ReservationIn,
         replay = await _stored(conn, idempotency_key, req_hash)
         if replay is not None:
             return replay
-        vehicle = await conn.fetchrow("SELECT id, daily_rate FROM booking.vehicles WHERE id = $1",
+        vehicle = await conn.fetchrow("SELECT id, daily_rate, branch FROM booking.vehicles WHERE id = $1",
                                       body.vehicle_id)
     if vehicle is None:
         return problem(404, "Vehicle not found", f"vehicle_id {body.vehicle_id} does not exist")
@@ -205,6 +220,9 @@ async def create_reservation(body: ReservationIn,
             amount = Decimal(vehicle["daily_rate"]) * days
             try:
                 async with conn.transaction():
+                    # RLS customer scope (B1-4): the insert must belong to this customer.
+                    await conn.execute("SELECT set_config('app.customer_id', $1, true)",
+                                       ident.user_id or "")
                     res = await conn.fetchrow(
                         """INSERT INTO booking.reservations (vehicle_id, customer_id, start_at, end_at, amount)
                            VALUES ($1, $2, $3, $4, $5) RETURNING id, status, amount""",
@@ -236,11 +254,14 @@ async def create_reservation(body: ReservationIn,
     billing_ms = None
     try:
         r = await state["http"].post("/internal/v1/invoices",
-                                     json={"reservation_id": resp["reservation_id"], "amount": resp["amount"]},
+                                     json={"reservation_id": resp["reservation_id"], "amount": resp["amount"],
+                                           "customer_id": body.customer_id, "branch": vehicle["branch"]},
                                      headers=outgoing_headers())
         billing_ms = round((time.perf_counter() - t0) * 1000, 2)
         if r.status_code in (200, 201):
             resp["invoice_id"] = r.json()["invoice_id"]
+            await pool.execute("UPDATE booking.reservations SET invoice_id = $2 WHERE id = $1",
+                               uuid.UUID(resp["reservation_id"]), uuid.UUID(resp["invoice_id"]))
             await pool.execute(
                 "UPDATE booking.idempotency_keys SET response_body = $2::jsonb WHERE key = $1",
                 idempotency_key, json.dumps(resp))
@@ -254,13 +275,23 @@ async def create_reservation(body: ReservationIn,
 
 
 @app.get("/v1/reservations/{reservation_id}")
-async def get_reservation(reservation_id: uuid.UUID):
-    row = await state["pool"].fetchrow(
-        """SELECT id, vehicle_id, customer_id, start_at, end_at, status, amount, created_at
-           FROM booking.reservations WHERE id = $1""", reservation_id)
-    if row is None:
+async def get_reservation(reservation_id: uuid.UUID, request: Request):
+    ident = identity(request)
+    async with state["pool"].acquire() as conn:
+        async with conn.transaction():
+            # Customers: RLS limits the read to their own rows (SET LOCAL app.customer_id).
+            await conn.execute("SELECT set_config('app.customer_id', $1, true)",
+                               ident.user_id if ident.is_customer else "")
+            row = await conn.fetchrow(
+                """SELECT r.id, r.vehicle_id, r.customer_id, r.start_at, r.end_at, r.status, r.amount,
+                          r.created_at, r.invoice_id, v.branch
+                   FROM booking.reservations r JOIN booking.vehicles v ON v.id = r.vehicle_id
+                   WHERE r.id = $1""", reservation_id)
+    # Not found and not allowed look the same (no existence leak).
+    if row is None or not can_read(ident, row["customer_id"], row["branch"]):
         return problem(404, "Reservation not found")
-    return dict(row) | {"id": str(row["id"]), "amount": float(row["amount"])}
+    return dict(row) | {"id": str(row["id"]), "amount": float(row["amount"]),
+                        "invoice_id": str(row["invoice_id"]) if row["invoice_id"] else None}
 
 
 @app.post("/internal/v1/bench/billing-call")
