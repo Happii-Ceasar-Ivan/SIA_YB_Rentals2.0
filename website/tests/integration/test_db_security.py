@@ -9,7 +9,7 @@ from helpers import ENV, POC, psql
 SCHEMAS = ("booking", "billing", "notification")
 ROLE_ENV = {"booking_svc": "BOOKING_DB_PASSWORD", "billing_svc": "BILLING_DB_PASSWORD",
             "notification_svc": "NOTIFICATION_DB_PASSWORD", "customer_svc": "CUSTOMER_DB_PASSWORD",
-            "fleet_svc": "FLEET_DB_PASSWORD"}
+            "fleet_svc": "FLEET_DB_PASSWORD", "rental_svc": "RENTAL_DB_PASSWORD"}
 
 
 def as_role(role: str, sql: str) -> subprocess.CompletedProcess:
@@ -45,7 +45,7 @@ def test_service_roles_are_not_privileged():
                   FROM pg_roles WHERE rolname LIKE '%\\_svc'""")
     assert out == ("billing_svc:falsefalsefalsefalse,booking_svc:falsefalsefalsefalse,"
                    "customer_svc:falsefalsefalsefalse,fleet_svc:falsefalsefalsefalse,"
-                   "notification_svc:falsefalsefalsefalse")   # B1 adds customer_svc, B2 fleet_svc
+                   "notification_svc:falsefalsefalsefalse,rental_svc:falsefalsefalsefalse")   # B1 customer_svc, B2 fleet_svc, B4 rental_svc
 
 
 @pytest.mark.parametrize("role,other", [("booking_svc", "billing.invoices"),
@@ -107,8 +107,8 @@ def test_customer_scope_policy_limits_reservations():
 
 def test_integrity_constraints_still_there():
     out = psql("""SELECT string_agg(conname || ':' || contype::text, ',' ORDER BY conname) FROM pg_constraint
-                  WHERE conname IN ('no_double_booking', 'payments_gateway_ref_key', 'invoices_reservation_id_key')""")
-    assert out == "invoices_reservation_id_key:u,no_double_booking:x,payments_gateway_ref_key:u"
+                  WHERE conname IN ('no_double_booking', 'payments_gateway_ref_key', 'invoices_reservation_kind_key')""")
+    assert out == "invoices_reservation_kind_key:u,no_double_booking:x,payments_gateway_ref_key:u"
 
 
 # ---- B1: customer schema -------------------------------------------------------------------
@@ -162,7 +162,7 @@ def test_fleet_schema_rls_forced_on_every_table():
     rows = psql("""SELECT c.relname || ':' || c.relrowsecurity || ':' || c.relforcerowsecurity
                    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
                    WHERE c.relkind = 'r' AND n.nspname = 'fleet' ORDER BY 1""").splitlines()
-    assert len(rows) == 7, rows   # + fleet.vehicles (D-26)
+    assert len(rows) == 8, rows   # + fleet.vehicles (D-26), B4: + maintenance_records
     assert all(r.endswith(":true:true") for r in rows), rows
 
 
@@ -175,3 +175,22 @@ def test_b2_integrity_constraints():
                      "users_branch_code,vehicles_branch_code,vehicles_status_check")
     denied_ = as_role("booking_svc", "UPDATE booking.vehicles SET branch = 'Makati' WHERE id = 1")
     assert denied_.returncode != 0 and "vehicles_branch_code" in denied_.stderr
+
+
+def test_rental_schema_rls_forced_and_least_privilege():
+    """B4: every rental table has forced RLS; photos, reports, audit and job runs are append-only."""
+    rows = psql("""SELECT c.relname || ':' || c.relrowsecurity || ':' || c.relforcerowsecurity
+                   FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                   WHERE c.relkind = 'r' AND n.nspname = 'rental' ORDER BY 1""").splitlines()
+    assert len(rows) == 7, rows
+    assert all(r.endswith(":true:true") for r in rows), rows
+    for sql in ("UPDATE rental.photos SET angle = 'REAR' WHERE false",
+                "DELETE FROM rental.damage_reports WHERE false",
+                "UPDATE rental.job_runs SET result = '{}' WHERE false",
+                "DELETE FROM rental.audit_log WHERE false",
+                "DELETE FROM rental.rentals WHERE false",
+                "SELECT count(*) FROM booking.reservations",
+                "SELECT count(*) FROM customer.licences",
+                "SELECT count(*) FROM billing.invoices"):
+        r = as_role("rental_svc", sql + ";")
+        assert r.returncode != 0 and "permission denied" in r.stderr, (sql, r.stderr)

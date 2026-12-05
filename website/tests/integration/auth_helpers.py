@@ -10,7 +10,7 @@ import pyotp
 
 from helpers import ENV, POC
 
-GW = "http://localhost:8080"
+GW = "http://127.0.0.1:8080"   # 127.0.0.1: "localhost" costs ~2.3 s per call on this Windows host (IPv6 first)
 PASSWORD = "Correct-Horse-Battery-9"
 
 

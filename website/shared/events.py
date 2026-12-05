@@ -25,6 +25,9 @@ class EventBus:
         self.conn: aio_pika.abc.AbstractRobustConnection | None = None
         self.channel: aio_pika.abc.AbstractChannel | None = None
         self.exchange: aio_pika.abc.AbstractExchange | None = None
+        # aio-pika keeps only WEAK references to queues: a queue nobody holds is garbage collected and its
+        # consumer is silently NOT restored after a broker restart. Hold every declared queue here.
+        self.queues: list = []
 
     async def connect(self, attempts: int = 30) -> None:
         for i in range(attempts):
@@ -64,6 +67,7 @@ class EventBus:
         queue = await self.channel.declare_queue(name, durable=True, **kwargs)
         for key in bindings:
             await queue.bind(self.exchange, routing_key=key)
+        self.queues.append(queue)
         return queue
 
     async def close(self) -> None:

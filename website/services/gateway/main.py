@@ -46,10 +46,13 @@ ANY = frozenset(ROLES)                          # any signed-in user
 OWNER_OR_STAFF = frozenset({"customer", "branch_staff", "fleet_admin", "owner_admin"})
 CUSTOMER = frozenset({"customer"})
 DESK = frozenset({"branch_staff"})
+DESK_OR_OWNER = frozenset({"branch_staff", "owner_admin"})
+CUSTOMER_OR_DESK = frozenset({"customer", "branch_staff"})
 FLEET_ADMIN = frozenset({"fleet_admin"})
 OWNER_ADMIN = frozenset({"owner_admin"})
 VEHICLE_READERS = frozenset({"branch_staff", "fleet_admin", "owner_admin"})
 VEHICLE_ID = r"[0-9]{1,9}"
+BRANCH_ID = r"QC|MKT|NAIA"
 # Per-route options: "cookies" forwards yb_refresh/yb_csrf + X-CSRF-Token;
 # "set_cookies" returns Set-Cookie; "bearer" forwards Authorization (MFA setup token).
 # (method, raw path regex, upstream service, upstream path template, allowed roles, options)
@@ -62,9 +65,9 @@ ROUTES = [
     ("POST", re.compile(r"^/api/v1/quotes$"), "booking", "/v1/quotes", PUBLIC, ()),
     ("GET", re.compile(r"^/api/v1/reservations$"), "booking", "/v1/reservations", CUSTOMER, ()),
     ("POST", re.compile(rf"^/api/v1/reservations/(?P<id>{UUID})/cancel$"), "booking", "/v1/reservations/{id}/cancel",
-     CUSTOMER, ()),
+     CUSTOMER_OR_DESK, ()),
     ("POST", re.compile(rf"^/api/v1/reservations/(?P<id>{UUID})/extend$"), "booking", "/v1/reservations/{id}/extend",
-     CUSTOMER, ()),
+     CUSTOMER_OR_DESK, ()),
     ("GET", re.compile(r"^/api/v1/vehicles$"), "fleet", "/v1/vehicles", VEHICLE_READERS, ()),
     ("POST", re.compile(r"^/api/v1/vehicles$"), "fleet", "/v1/vehicles", FLEET_ADMIN, ()),
     ("PATCH", re.compile(rf"^/api/v1/vehicles/(?P<id>{VEHICLE_ID})$"), "fleet", "/v1/vehicles/{id}",
@@ -79,6 +82,21 @@ ROUTES = [
      OWNER_ADMIN, ()),
     # Payment provider callback; protected by HMAC(X-Timestamp + body), the replay window and gatewayRef in billing.
     ("POST", re.compile(r"^/api/v1/webhooks/payments$"), "billing", "/v1/webhooks/payments", PUBLIC, ()),
+    # B4: fleet maintenance (PMS), rentals (release/return/photos) and the desk dashboard
+    ("GET", re.compile(rf"^/api/v1/vehicles/(?P<id>{VEHICLE_ID})/maintenance$"), "fleet",
+     "/v1/vehicles/{id}/maintenance", VEHICLE_READERS, ()),
+    ("POST", re.compile(rf"^/api/v1/vehicles/(?P<id>{VEHICLE_ID})/maintenance$"), "fleet",
+     "/v1/vehicles/{id}/maintenance", FLEET_ADMIN, ()),
+    ("GET", re.compile(r"^/api/v1/rentals$"), "rental", "/v1/rentals", DESK_OR_OWNER, ()),
+    ("GET", re.compile(rf"^/api/v1/rentals/(?P<id>{UUID})$"), "rental", "/v1/rentals/{id}", DESK_OR_OWNER, ()),
+    ("POST", re.compile(rf"^/api/v1/rentals/(?P<id>{UUID})/photos/presigned-url$"), "rental",
+     "/v1/rentals/{id}/photos/presigned-url", DESK_OR_OWNER, ()),
+    ("POST", re.compile(rf"^/api/v1/rentals/(?P<id>{UUID})/release$"), "rental", "/v1/rentals/{id}/release",
+     DESK_OR_OWNER, ()),
+    ("POST", re.compile(rf"^/api/v1/rentals/(?P<id>{UUID})/return$"), "rental", "/v1/rentals/{id}/return",
+     DESK_OR_OWNER, ()),
+    ("GET", re.compile(rf"^/api/v1/branches/(?P<id>{BRANCH_ID})/today$"), "rental", "/v1/branches/{id}/today",
+     DESK_OR_OWNER, ()),
     # B1: customer service
     ("POST", re.compile(r"^/api/v1/auth/signup$"), "customer", "/v1/auth/signup", PUBLIC, ()),
     ("POST", re.compile(r"^/api/v1/auth/login$"), "customer", "/v1/auth/login", PUBLIC, ("set_cookies",)),
@@ -178,7 +196,8 @@ def _finish(resp: Response, trace: dict | None) -> Response:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     state["upstreams"] = {"booking": os.environ["BOOKING_URL"], "billing": os.environ["BILLING_URL"],
-                          "customer": os.environ["CUSTOMER_URL"], "fleet": os.environ["FLEET_URL"]}
+                          "customer": os.environ["CUSTOMER_URL"], "fleet": os.environ["FLEET_URL"],
+                          "rental": os.environ["RENTAL_URL"]}
     state["http"] = httpx.AsyncClient(timeout=httpx.Timeout(10.0, connect=3.0), follow_redirects=False)
     yield
     await state["http"].aclose()

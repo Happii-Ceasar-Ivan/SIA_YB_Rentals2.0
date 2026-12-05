@@ -25,11 +25,11 @@ def _dotenv() -> dict:
 
 
 ENV = _dotenv()
-BOOKING = "http://localhost:8001"
-BILLING = "http://localhost:8002"
-GATEWAY = "http://localhost:8003"
-NOTIFY = "http://localhost:8004"
-RABBIT = "http://localhost:15672/api"
+BOOKING = "http://127.0.0.1:8001"
+BILLING = "http://127.0.0.1:8002"
+GATEWAY = "http://127.0.0.1:8003"
+NOTIFY = "http://127.0.0.1:8004"
+RABBIT = "http://127.0.0.1:15672/api"
 RABBIT_AUTH = (ENV["RABBITMQ_USER"], ENV["RABBITMQ_PASSWORD"])
 SECRET = ENV["WEBHOOK_SECRET"].encode()  # same .env as docker-compose.yml
 PH = timezone(timedelta(hours=8))
@@ -40,14 +40,17 @@ def free_window(days: int = 3):
 
     B3 fix: paid test bookings stay CONFIRMED and pile up across runs, so a blind random
     window sometimes overlapped one and the guard (correctly) answered 409. The window is
-    now checked against active bookings, with a 7-day margin after it for tests that book
-    or extend right behind it."""
+    now checked against bookings, with a 7-day margin after it for tests that book
+    or extend right behind it.
+    B4 fix: cancelled rows count too (no status filter). TC-02 counts every row that overlaps its
+    window, so an old CANCELLED row made it report rows=2 although the guard had let exactly one
+    booking through (201=1, 409=49)."""
     for _ in range(20):
         v = random.randint(1, 10)
         start = datetime(2030, 1, 1, 8, tzinfo=PH) + timedelta(hours=random.randint(0, 24 * 365 * 20))
         end = start + timedelta(days=days)
         busy = psql(f"""SELECT count(*) FROM booking.reservations WHERE vehicle_id = {v}
-                        AND status <> 'CANCELLED' AND tstzrange(start_at, end_at, '[)')
+                        AND tstzrange(start_at, end_at, '[)')
                         && tstzrange('{(start - timedelta(days=1)).isoformat()}', '{(end + timedelta(days=7)).isoformat()}', '[)')""")
         if busy == "0":
             return v, start, end

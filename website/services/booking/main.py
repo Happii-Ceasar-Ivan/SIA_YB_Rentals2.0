@@ -41,6 +41,7 @@ from pydantic import BaseModel, Field, model_validator
 from rules.pricing import build_quote
 from shared.authz import BadIdentity, can_read, identity
 from shared.common import create_pool, problem
+from shared.consume import consume_with_dlq
 from shared.events import EventBus
 from shared.outbox import OutboxRelay, enqueue
 from shared.logging import (TraceLogMiddleware, outgoing_headers, reset_context,
@@ -203,9 +204,19 @@ async def _on_payment_confirmed(message) -> None:
                     uuid.UUID(evt["reservation_id"]),
                 )
                 if row:  # only the first delivery changes state (idempotent consumer)
+                    full = await conn.fetchrow(
+                        """SELECT r.start_at, r.end_at, r.return_branch, r.invoice_id, r.dropoff_fee_pending,
+                                  v.branch, v.vehicle_class, v.plate
+                           FROM booking.reservations r JOIN booking.vehicles v ON v.id = r.vehicle_id
+                           WHERE r.id = $1""", row["id"])
                     await enqueue(conn, "booking", "booking.confirmed",
                                   {"reservation_id": str(row["id"]), "vehicle_id": row["vehicle_id"],
-                                   "customer_id": row["customer_id"], "gatewayRef": evt.get("gatewayRef")},
+                                   "customer_id": row["customer_id"], "gatewayRef": evt.get("gatewayRef"),
+                                   "start": full["start_at"].isoformat(), "end": full["end_at"].isoformat(),
+                                   "pickup_branch": full["branch"], "return_branch": full["return_branch"],
+                                   "vehicle_class": full["vehicle_class"], "plate": full["plate"],
+                                   "invoice_id": str(full["invoice_id"]) if full["invoice_id"] else None,
+                                   "dropoff_fee_pending": full["dropoff_fee_pending"]},
                                   message_id=f"booking.confirmed:{row['id']}")
         if row is None:
             status = await state["pool"].fetchval(
@@ -247,6 +258,25 @@ async def _upsert_copy(v: dict) -> None:
                 v["status"], int(v["version"]))
 
 
+async def on_rental_event(payload: dict, routing_key: str) -> None:
+    """rental.released -> ACTIVE; rental.returned -> COMPLETED. Idempotent by state; a return
+    that overtakes a late release still ends COMPLETED. Emits no events. Raises to retry/DLQ."""
+    rid = uuid.UUID(payload["reservation_id"])
+    if routing_key == "rental.released":
+        sql, action = ("UPDATE booking.reservations SET status = 'ACTIVE' "
+                       "WHERE id = $1 AND status = 'CONFIRMED'", "reservation.activate")
+    elif routing_key == "rental.returned":
+        sql, action = ("UPDATE booking.reservations SET status = 'COMPLETED' "
+                       "WHERE id = $1 AND status IN ('ACTIVE', 'CONFIRMED')", "reservation.complete")
+    else:
+        return
+    async with state["pool"].acquire() as conn:
+        async with conn.transaction():
+            if await conn.execute(sql, rid) == "UPDATE 1":
+                await _audit(conn, "system", action, "reservation", str(rid),
+                             {"rental_id": payload.get("rental_id")})
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     state["pool"] = await create_pool()
@@ -263,6 +293,7 @@ async def lifespan(app: FastAPI):
     await q.consume(on_payment_confirmed)
     vq = await bus.declare_queue("booking.fleet.q", ["fleet.vehicle.upserted"])
     await vq.consume(on_vehicle_upserted)
+    await consume_with_dlq(bus, "booking.rental.q", ["rental.released", "rental.returned"], on_rental_event)
     sweeper = asyncio.create_task(_hold_sweeper())
     yield
     sweeper.cancel()
@@ -528,29 +559,57 @@ async def _own_open_reservation(conn, ident, reservation_id):
     return row, None
 
 
+STAFF_CANCEL_STATUSES = ("PENDING_PAYMENT", "CONFIRMED")
+STAFF_EXTEND_STATUSES = ("PENDING_PAYMENT", "CONFIRMED", "ACTIVE")
+
+
+async def _desk_reservation(conn, ident, reservation_id, allowed: tuple):
+    """Inside a transaction: lock a reservation for a branch_staff agent; (row, problem).
+    Only the pickup branch (booking.vehicles.branch) may act; any other branch gets 404."""
+    await conn.execute("SELECT set_config('app.customer_id', '', true)")
+    row = await conn.fetchrow(
+        """SELECT r.id, r.vehicle_id, r.customer_id, r.status, r.end_at, v.branch
+           FROM booking.reservations r JOIN booking.vehicles v ON v.id = r.vehicle_id
+           WHERE r.id = $1 FOR UPDATE OF r""", reservation_id)
+    if row is None or row["branch"] != ident.branch:
+        return None, problem(404, "Reservation not found")
+    if row["status"] not in allowed:
+        return None, problem(409, "Reservation cannot be changed",
+                             f"A {row['status']} reservation cannot be cancelled or extended",
+                             reservation_status=row["status"])
+    return row, None
+
+
 @app.post("/v1/reservations/{reservation_id}/cancel")
 async def cancel_reservation(reservation_id: uuid.UUID, request: Request):
     """FR-BOOK-005: cancel unless ACTIVE/COMPLETED/CANCELLED (409). Fee: 0, OPEN (D-28)."""
     ident = identity(request)
-    if not ident.is_customer:
+    desk = ident.role == "branch_staff"
+    if not (ident.is_customer or desk):
         return problem(403, "Forbidden")
+    reason = "STAFF" if desk else "CUSTOMER"
     async with state["pool"].acquire() as conn:
         async with conn.transaction():
-            row, err = await _own_open_reservation(conn, ident, reservation_id)
+            if desk:
+                row, err = await _desk_reservation(conn, ident, reservation_id, STAFF_CANCEL_STATUSES)
+            else:
+                row, err = await _own_open_reservation(conn, ident, reservation_id)
             if err is not None:
                 return err
             await conn.execute(
-                """UPDATE booking.reservations SET status = 'CANCELLED', cancel_reason = 'CUSTOMER',
-                          cancelled_at = now() WHERE id = $1""", reservation_id)
-            await _audit(conn, ident.user_id, "reservation.cancel", "reservation", str(reservation_id),
-                         {"previous_status": row["status"]})
-            await enqueue(conn, "booking", "booking.cancelled",
-                          {"reservation_id": str(reservation_id), "vehicle_id": row["vehicle_id"],
-                           "customer_id": row["customer_id"], "previous_status": row["status"],
-                           "reason": "CUSTOMER"},
+                """UPDATE booking.reservations SET status = 'CANCELLED', cancel_reason = $2,
+                          cancelled_at = now() WHERE id = $1""", reservation_id, reason)
+            details = {"previous_status": row["status"]}
+            event = {"reservation_id": str(reservation_id), "vehicle_id": row["vehicle_id"],
+                     "customer_id": row["customer_id"], "previous_status": row["status"], "reason": reason}
+            if desk:
+                details["on_behalf_of"] = row["customer_id"]
+                event["cancelled_by"] = ident.user_id
+            await _audit(conn, ident.user_id, "reservation.cancel", "reservation", str(reservation_id), details)
+            await enqueue(conn, "booking", "booking.cancelled", event,
                           message_id=f"booking.cancelled:{reservation_id}")
     state["relay"].kick()
-    return {"reservation_id": str(reservation_id), "status": "CANCELLED", "cancel_reason": "CUSTOMER",
+    return {"reservation_id": str(reservation_id), "status": "CANCELLED", "cancel_reason": reason,
             "previous_status": row["status"], "cancellation_fee": 0, "cancellation_fee_status": "OPEN"}
 
 
@@ -559,12 +618,16 @@ async def extend_reservation(reservation_id: uuid.UUID, body: ExtendIn, request:
     """FR-BOOK-006: move end_at later; an overlap is refused by no_double_booking (409).
     Extension charge: 0, OPEN (D-28)."""
     ident = identity(request)
-    if not ident.is_customer:
+    desk = ident.role == "branch_staff"
+    if not (ident.is_customer or desk):
         return problem(403, "Forbidden")
     async with state["pool"].acquire() as conn:
         try:
             async with conn.transaction():
-                row, err = await _own_open_reservation(conn, ident, reservation_id)
+                if desk:
+                    row, err = await _desk_reservation(conn, ident, reservation_id, STAFF_EXTEND_STATUSES)
+                else:
+                    row, err = await _own_open_reservation(conn, ident, reservation_id)
                 if err is not None:
                     return err
                 if body.new_end <= row["end_at"]:
@@ -572,11 +635,14 @@ async def extend_reservation(reservation_id: uuid.UUID, body: ExtendIn, request:
                                    end=row["end_at"].isoformat())
                 await conn.execute("UPDATE booking.reservations SET end_at = $2 WHERE id = $1",
                                    reservation_id, body.new_end)
-                await _audit(conn, ident.user_id, "reservation.extend", "reservation", str(reservation_id),
-                             {"old_end": row["end_at"].isoformat(), "new_end": body.new_end.isoformat()})
-                await enqueue(conn, "booking", "booking.extended",
-                              {"reservation_id": str(reservation_id), "vehicle_id": row["vehicle_id"],
-                               "customer_id": row["customer_id"], "new_end": body.new_end.isoformat()},
+                details = {"old_end": row["end_at"].isoformat(), "new_end": body.new_end.isoformat()}
+                event = {"reservation_id": str(reservation_id), "vehicle_id": row["vehicle_id"],
+                         "customer_id": row["customer_id"], "new_end": body.new_end.isoformat()}
+                if desk:
+                    details["on_behalf_of"] = row["customer_id"]
+                    event["extended_by"] = ident.user_id
+                await _audit(conn, ident.user_id, "reservation.extend", "reservation", str(reservation_id), details)
+                await enqueue(conn, "booking", "booking.extended", event,
                               message_id=f"booking.extended:{reservation_id}:{body.new_end.isoformat()}")
         except asyncpg.exceptions.ExclusionViolationError:
             return problem(409, "Vehicle already booked",
@@ -584,6 +650,30 @@ async def extend_reservation(reservation_id: uuid.UUID, body: ExtendIn, request:
     state["relay"].kick()
     return {"reservation_id": str(reservation_id), "status": row["status"], "end": body.new_end.isoformat(),
             "extension_charge": 0, "extension_charge_status": "OPEN"}
+
+
+@app.post("/internal/v1/reservations/{reservation_id}/activate")
+async def activate_reservation(reservation_id: uuid.UUID, request: Request):
+    """Rental release -> booking, BEFORE the rental commits (B4 review): CONFIRMED -> ACTIVE in one
+    atomic UPDATE, so a cancel can no longer slip in while the car is leaving. Already ACTIVE is fine
+    (a retry after a failed release); any other status is 409. Internal only (not routed)."""
+    if not identity(request).internal:
+        return problem(403, "Forbidden")
+    async with state["pool"].acquire() as conn:
+        async with conn.transaction():
+            row = await conn.fetchrow(
+                """UPDATE booking.reservations SET status = 'ACTIVE' WHERE id = $1 AND status = 'CONFIRMED'
+                   RETURNING id""", reservation_id)
+            if row is not None:
+                await _audit(conn, "system", "reservation.activate", "reservation", str(reservation_id),
+                             {"by": "rental.release"})
+                return {"reservation_id": str(reservation_id), "status": "ACTIVE"}
+            status = await conn.fetchval("SELECT status FROM booking.reservations WHERE id = $1", reservation_id)
+    if status == "ACTIVE":
+        return {"reservation_id": str(reservation_id), "status": "ACTIVE"}
+    if status is None:
+        return problem(404, "Reservation not found")
+    return problem(409, "Reservation cannot be activated", reservation_status=status)
 
 
 @app.post("/internal/v1/holds/sweep")

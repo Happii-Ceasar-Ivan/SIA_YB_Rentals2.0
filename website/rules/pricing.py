@@ -59,3 +59,33 @@ def build_quote(*, daily_rate: Decimal, pickup: str, return_branch: str,
 def overdue_ladder(hourly_rate: Decimal, hours: int = 6) -> list[dict]:
     """BR2: started hours late x hourly rate, for 1..hours."""
     return [{"hours": h, "total": float(hourly_rate * h)} for h in range(1, hours + 1)]
+
+
+def return_charges(*, pickup: str, planned_return: str, actual_return: str,
+                   fees: dict[frozenset, Decimal | None], dropoff_already_charged: Decimal,
+                   hours_late: int, hourly_rate: Decimal) -> dict:
+    """Fees found at return (FR-RENT-002, FR-PAY-004, D-33). Pure; billing calls it.
+
+    Penalty = hours_late x hourly rate. Drop-off: the booking invoice already charged the fee
+    for the PLANNED return branch (nothing if that amount was still unset); only the extra for
+    the ACTUAL branch is charged now. An unset amount (None) adds no line and sets `dropoff_pending`.
+    A car returned somewhere cheaper than planned gets no credit (no refund rule yet, D-31)."""
+    from rules.overdue import penalty_amount
+    lines: list[dict] = []
+    if hours_late > 0:
+        lines.append({"code": "PENALTY", "quantity": hours_late, "unit_amount": hourly_rate,
+                      "amount": penalty_amount(hours_late, hourly_rate), "hours_late": hours_late})
+    pending = False
+    if actual_return != pickup:
+        fee = dropoff_fee(fees, pickup, actual_return)
+        if fee is None:
+            pending = True
+        else:
+            extra = fee - dropoff_already_charged
+            if extra > 0:
+                lines.append({"code": "DROPOFF", "quantity": 1, "unit_amount": extra, "amount": extra,
+                              "from": pickup, "to": actual_return})
+    else:
+        dropoff_fee(fees, pickup, actual_return)   # validates the codes
+    return {"lines": lines, "total": sum((ln["amount"] for ln in lines), Decimal(0)),
+            "dropoff_pending": pending}

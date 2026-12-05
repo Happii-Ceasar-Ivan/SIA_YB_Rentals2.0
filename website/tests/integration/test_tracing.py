@@ -11,7 +11,7 @@ from auth_helpers import customer, flush_rate_limits
 from helpers import POC, free_window, new_key, reservation_body
 from shared.logging import mask
 
-GATEWAY_PUBLIC = "http://localhost:8080"
+GATEWAY_PUBLIC = "http://127.0.0.1:8080"
 
 
 def _trace_services(trace_id: str) -> set[str]:

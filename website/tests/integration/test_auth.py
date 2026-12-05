@@ -14,7 +14,7 @@ from auth_helpers import (GW, PASSWORD, create_staff, customer, flush_rate_limit
                           private_key_bytes, session_from, signup, staff, unique_email)
 from helpers import psql
 
-MAILPIT = "http://localhost:8025/api/v1"
+MAILPIT = "http://127.0.0.1:8025/api/v1"
 
 
 @pytest.fixture(autouse=True)

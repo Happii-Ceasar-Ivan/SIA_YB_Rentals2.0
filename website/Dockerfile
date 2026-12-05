@@ -13,6 +13,7 @@ COPY services/notification ./notification
 COPY services/gateway ./gateway
 COPY services/customer ./customer
 COPY services/fleet ./fleet
+COPY services/rental ./rental
 # Run as an unprivileged user, never root.
 RUN useradd --system --uid 10001 --no-create-home app
 USER app

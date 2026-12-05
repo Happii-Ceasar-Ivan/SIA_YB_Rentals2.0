@@ -22,7 +22,7 @@ from shared.logging import current_traceparent, get_request_id
 log = logging.getLogger("outbox")
 
 # Schema names are constants (never user input); each has its own relay lock id.
-LOCK_IDS = {"booking": 803_001, "billing": 803_002, "fleet": 803_003}
+LOCK_IDS = {"booking": 803_001, "billing": 803_002, "fleet": 803_003, "rental": 803_004}
 
 
 async def enqueue(conn, schema: str, routing_key: str, payload: dict, message_id: str) -> None:

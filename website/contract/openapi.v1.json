@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "YB Rental public API",
-    "version": "1.0.0-b3",
+    "version": "1.0.0-b4",
     "description": "Public API behind the gateway at /api/v1. Errors are application/problem+json. Roles: customer, branch_staff, fleet_admin, owner_admin, it_admin. Branch values are short codes `QC`, `MKT`, `NAIA` everywhere (D-24, B2 contract change: B1 used branch names). Gateway-level responses on every route: 413 body over 64 KiB, 502/504 upstream; protected routes also 401 and 403. Optional request headers `traceparent` and `X-Request-ID` are echoed back. Responses carry `Cache-Control: no-store`."
   },
   "servers": [
@@ -3129,7 +3129,8 @@
         "operationId": "cancelReservation",
         "summary": "Cancel my reservation",
         "x-roles": [
-          "customer"
+          "customer",
+          "branch_staff"
         ],
         "tags": [
           "Booking"
@@ -3139,7 +3140,7 @@
             "bearerAuth": []
           }
         ],
-        "description": "FR-BOOK-005. Allowed while PENDING_PAYMENT or CONFIRMED; otherwise 409 (ACTIVE/COMPLETED from B4, or already CANCELLED). Cancellation fee 0, status OPEN (D-28). Refund of a CONFIRMED booking: B3.",
+        "description": "FR-BOOK-005. Allowed while PENDING_PAYMENT or CONFIRMED; otherwise 409 (ACTIVE/COMPLETED from B4, or already CANCELLED). Cancellation fee 0, status OPEN (D-28). Refund of a CONFIRMED booking: B3. B4: a desk agent (branch_staff) can do this for a customer of their own branch (404 for another branch); cancel reason STAFF. A desk agent may also extend an ACTIVE rental.",
         "parameters": [
           {
             "name": "id",
@@ -3242,7 +3243,8 @@
         "operationId": "extendReservation",
         "summary": "Extend my reservation",
         "x-roles": [
-          "customer"
+          "customer",
+          "branch_staff"
         ],
         "tags": [
           "Booking"
@@ -3252,7 +3254,7 @@
             "bearerAuth": []
           }
         ],
-        "description": "FR-BOOK-006. `new_end` must be later than the current end (else 422). An overlap with another booking is refused by the database guard (409). Extension charge 0, status OPEN (D-28).",
+        "description": "FR-BOOK-006. `new_end` must be later than the current end (else 422). An overlap with another booking is refused by the database guard (409). Extension charge 0, status OPEN (D-28). B4: a desk agent (branch_staff) can do this for a customer of their own branch (404 for another branch); cancel reason STAFF. A desk agent may also extend an ACTIVE rental.",
         "parameters": [
           {
             "name": "id",
@@ -4103,6 +4105,1118 @@
           }
         }
       }
+    },
+    "/api/v1/vehicles/{id}/maintenance": {
+      "get": {
+        "operationId": "getMaintenance",
+        "summary": "PMS status and history",
+        "x-roles": [
+          "branch_staff",
+          "fleet_admin",
+          "owner_admin"
+        ],
+        "description": "FR-MAINT-001 (BR3). Kilometres since the last PMS: WARNING at 28,000, DUE at 30,000. A DUE vehicle is blocked (status MAINTENANCE) and `fleet.maintenance.due` is published.",
+        "tags": [
+          "Fleet"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "PMS status.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Maintenance"
+                },
+                "example": {
+                  "vehicle_id": 61,
+                  "odometer_km": 29500,
+                  "odometer_at_last_pms": 0,
+                  "since_pms_km": 29500,
+                  "pms_status": "WARNING",
+                  "next_pms_due_at_km": 30000,
+                  "records": []
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid access token.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Unauthorised",
+                  "status": 401,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Role not allowed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Forbidden",
+                  "status": 403,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown vehicle.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Vehicle not found",
+                  "status": 404,
+                  "detail": ""
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "recordMaintenance",
+        "summary": "Record a completed PMS (fleet_admin)",
+        "x-roles": [
+          "fleet_admin"
+        ],
+        "description": "FR-MAINT-002. Resets the counter to the odometer, writes a record and returns a MAINTENANCE vehicle to AVAILABLE (a RENTED or RESERVED one keeps its status). Audited.",
+        "tags": [
+          "Fleet"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Recorded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Maintenance"
+                },
+                "example": {
+                  "vehicle_id": 61,
+                  "odometer_km": 30010,
+                  "odometer_at_last_pms": 30010,
+                  "since_pms_km": 0,
+                  "pms_status": "OK",
+                  "next_pms_due_at_km": 60010,
+                  "records": []
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid access token.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Unauthorised",
+                  "status": 401,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Role not allowed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Forbidden",
+                  "status": 403,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown vehicle.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Vehicle not found",
+                  "status": 404,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Odometer below the current reading.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Odometer cannot go backwards",
+                  "status": 422,
+                  "detail": ""
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MaintenanceIn"
+              },
+              "example": {
+                "odometer_km": 30010,
+                "notes": "PMS at the Makati shop"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/rentals": {
+      "get": {
+        "operationId": "findRental",
+        "summary": "Find the rental of a reservation",
+        "x-roles": [
+          "branch_staff",
+          "owner_admin"
+        ],
+        "description": "Desk lookup: the rental id for a reservation. Empty list if there is none or it is not yours to see (branch scope).",
+        "tags": [
+          "Rentals"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "reservation_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Zero or one rental.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RentalList"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "rental_id": "b1c2d3e4-0000-4000-8000-000000000001",
+                      "reservation_id": "3f2b8c1e-5a47-4d0e-9b6a-1c2d3e4f5a6b",
+                      "status": "READY",
+                      "vehicle_id": 61,
+                      "plate": "YB-0061",
+                      "vehicle_class": "FAMILY_SUV",
+                      "pickup_branch": "QC",
+                      "return_branch": "MKT",
+                      "start": "2026-12-10T08:00:00+08:00",
+                      "end": "2026-12-13T08:00:00+08:00",
+                      "invoice_id": "7a1d9e22-4c5b-4f8a-8e31-0b9c7d6e5f40"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid access token.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Unauthorised",
+                  "status": 401,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Role not allowed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Forbidden",
+                  "status": 403,
+                  "detail": ""
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/rentals/{id}": {
+      "get": {
+        "operationId": "getRental",
+        "summary": "Rental detail with photos",
+        "x-roles": [
+          "branch_staff",
+          "owner_admin"
+        ],
+        "description": "Photo links are presigned and expire after 5 minutes. A READY rental is visible only at its pickup branch; a car that is out can be handled at any branch.",
+        "tags": [
+          "Rentals"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The rental.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Rental"
+                },
+                "example": {
+                  "rental_id": "b1c2d3e4-0000-4000-8000-000000000001",
+                  "status": "RELEASED",
+                  "photos": []
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid access token.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Unauthorised",
+                  "status": 401,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Role not allowed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Forbidden",
+                  "status": 403,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found or not yours.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Rental not found",
+                  "status": 404,
+                  "detail": ""
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/rentals/{id}/photos/presigned-url": {
+      "post": {
+        "operationId": "presignRentalPhoto",
+        "summary": "Presigned upload for a condition photo",
+        "x-roles": [
+          "branch_staff",
+          "owner_admin"
+        ],
+        "description": "Same model as the licence upload: POST the file to `url` with `fields` (multipart, file last) within 5 minutes; then send `key` in the release/return body. JPEG, PNG or WebP, 1 byte to 5 MB.",
+        "tags": [
+          "Rentals"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Upload policy.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresignedUpload"
+                },
+                "example": {
+                  "url": "http://localhost:9000/rental-photos",
+                  "fields": {
+                    "key": "rentals/b1c2.../0f...jpg"
+                  },
+                  "key": "rentals/b1c2.../0f...jpg",
+                  "expires_in": 300
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid access token.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Unauthorised",
+                  "status": 401,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Role not allowed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Forbidden",
+                  "status": 403,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found or not yours.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Rental not found",
+                  "status": 404,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Rental is closed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Rental is closed",
+                  "status": 409,
+                  "detail": ""
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PresignRentalPhotoIn"
+              },
+              "example": {
+                "content_type": "image/jpeg"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/rentals/{id}/release": {
+      "post": {
+        "operationId": "releaseRental",
+        "summary": "Hand the car to the customer",
+        "x-roles": [
+          "branch_staff",
+          "owner_admin"
+        ],
+        "description": "FR-RENT-001 (BR4, BR5, BR6). Needs a VERIFIED licence valid to the return date, a PAID invoice, four pickup photos (FRONT, REAR, LEFT, RIGHT) and a releasable vehicle (AVAILABLE or RESERVED, PMS not DUE, odometer not below the record). Every unmet item is listed in `errors[]` of a single 422. Idempotency-Key required: the first response is replayed (`Idempotent-Replay: true`). Effects: rental RELEASED, reservation ACTIVE, vehicle RENTED (by events).",
+        "tags": [
+          "Rentals"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Released.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReleaseResult"
+                },
+                "example": {
+                  "rental_id": "b1c2d3e4-0000-4000-8000-000000000001",
+                  "status": "RELEASED",
+                  "released_at": "2026-12-10T08:05:00+00:00",
+                  "vehicle_id": 61,
+                  "odometer_km": 12040,
+                  "fuel": "FULL",
+                  "photos": 4
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Missing Idempotency-Key.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Missing Idempotency-Key",
+                  "status": 400,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid access token.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Unauthorised",
+                  "status": 401,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Role not allowed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Forbidden",
+                  "status": 403,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found or not yours.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Rental not found",
+                  "status": 404,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not READY, reservation not CONFIRMED, or the vehicle is already out.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Rental is not ready for release",
+                  "status": 409,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Requirements not met; see `errors[].code`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Release requirements not met",
+                  "status": 422,
+                  "detail": "Fix the listed items and try again",
+                  "errors": [
+                    {
+                      "code": "INVOICE_NOT_PAID",
+                      "invoice_status": "PENDING"
+                    },
+                    {
+                      "code": "PICKUP_PHOTOS_MISSING",
+                      "missing_angles": [
+                        "LEFT",
+                        "RIGHT"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A service the check needs is down.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Service unavailable",
+                  "status": 503,
+                  "detail": ""
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReleaseIn"
+              },
+              "example": {
+                "odometer_km": 12040,
+                "fuel": "FULL",
+                "photos": [
+                  {
+                    "angle": "FRONT",
+                    "key": "rentals/b1c2.../a1.jpg"
+                  },
+                  {
+                    "angle": "REAR",
+                    "key": "rentals/b1c2.../a2.jpg"
+                  },
+                  {
+                    "angle": "LEFT",
+                    "key": "rentals/b1c2.../a3.jpg"
+                  },
+                  {
+                    "angle": "RIGHT",
+                    "key": "rentals/b1c2.../a4.jpg"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/rentals/{id}/return": {
+      "post": {
+        "operationId": "returnRental",
+        "summary": "Take the car back",
+        "x-roles": [
+          "branch_staff",
+          "owner_admin"
+        ],
+        "description": "FR-RENT-002, FR-PAY-004, FR-DMG-001. Records odometer, fuel, four return photos and the branch where the car came back (a desk agent: their own branch). Billing alone computes the overdue penalty (hours late rounded up x the rate card) and any drop-off extra and puts them on a SECOND invoice (kind RETURN, D-33); `return_invoice` is null when nothing is due. While a cross-branch fee amount is unset nothing is charged and `dropoff_pending` is true. Fuel is recorded, not charged. An optional `damage` creates a damage report and publishes `fleet.damage.reported`. Fleet updates the vehicle (odometer, branch, AVAILABLE or MAINTENANCE if PMS is DUE) from `rental.returned`; booking marks the reservation COMPLETED. Idempotency-Key required.",
+        "tags": [
+          "Rentals"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Returned.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReturnResult"
+                },
+                "example": {
+                  "rental_id": "b1c2d3e4-0000-4000-8000-000000000001",
+                  "status": "RETURNED",
+                  "returned_at": "2026-12-13T12:10:00+00:00",
+                  "return_branch": "MKT",
+                  "odometer_km": 12680,
+                  "fuel": "HALF",
+                  "hours_late": 5,
+                  "dropoff_pending": true,
+                  "damage_report_id": null,
+                  "return_invoice": {
+                    "invoice_id": "9c8b7a65-0000-4000-8000-00000000abcd",
+                    "amount": 750.0,
+                    "status": "PENDING",
+                    "lines": [
+                      {
+                        "id": 150,
+                        "code": "PENALTY",
+                        "quantity": 5,
+                        "unit_amount": 150.0,
+                        "amount": 750.0,
+                        "hours_late": 5
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Missing Idempotency-Key.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Missing Idempotency-Key",
+                  "status": 400,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid access token.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Unauthorised",
+                  "status": 401,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Wrong role, or a desk agent returning at another branch.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Forbidden",
+                  "status": 403,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Rental not found",
+                  "status": 404,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The rental is not out.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Rental is not out",
+                  "status": 409,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Requirements not met; see `errors[].code` (ODOMETER_BELOW_RELEASE, RETURN_PHOTOS_MISSING, PHOTO_INVALID).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Return requirements not met",
+                  "status": 422,
+                  "detail": "Fix the listed items and try again",
+                  "errors": [
+                    {
+                      "code": "RETURN_PHOTOS_MISSING",
+                      "missing_angles": [
+                        "REAR"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Billing is down.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Service unavailable",
+                  "status": 503,
+                  "detail": ""
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReturnIn"
+              },
+              "example": {
+                "odometer_km": 12680,
+                "fuel": "HALF",
+                "return_branch": "MKT",
+                "photos": [
+                  {
+                    "angle": "FRONT",
+                    "key": "rentals/b1c2.../b1.jpg"
+                  },
+                  {
+                    "angle": "REAR",
+                    "key": "rentals/b1c2.../b2.jpg"
+                  },
+                  {
+                    "angle": "LEFT",
+                    "key": "rentals/b1c2.../b3.jpg"
+                  },
+                  {
+                    "angle": "RIGHT",
+                    "key": "rentals/b1c2.../b4.jpg"
+                  }
+                ],
+                "damage": {
+                  "severity": "MINOR",
+                  "notes": "Scratch on the rear bumper",
+                  "photos": [
+                    {
+                      "angle": "DETAIL",
+                      "key": "rentals/b1c2.../b5.jpg"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/branches/{id}/today": {
+      "get": {
+        "operationId": "branchToday",
+        "summary": "Desk dashboard for one branch",
+        "x-roles": [
+          "branch_staff",
+          "owner_admin"
+        ],
+        "description": "FR-RENT-004. Today's pickups (READY, start today), returns due (RELEASED, end today, planned return here) and every OVERDUE rental of the branch. `day=YYYY-MM-DD` (Asia/Manila) shows another day. A desk agent sees only their own branch; another branch is 404.",
+        "tags": [
+          "Rentals"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "QC",
+                "MKT",
+                "NAIA"
+              ]
+            }
+          },
+          {
+            "name": "day",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The board.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TodayBoard"
+                },
+                "example": {
+                  "branch": "QC",
+                  "date": "2026-12-10",
+                  "timezone": "Asia/Manila",
+                  "pickups": [],
+                  "returns": [],
+                  "overdue": [],
+                  "counts": {
+                    "pickups": 0,
+                    "returns": 0,
+                    "overdue": 0
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid access token.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Unauthorised",
+                  "status": 401,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Role not allowed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Forbidden",
+                  "status": 403,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not your branch.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Branch not found",
+                  "status": 404,
+                  "detail": ""
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -4147,18 +5261,29 @@
             "type": "array",
             "items": {
               "type": "object",
+              "additionalProperties": true,
+              "description": "Validation errors have `field` and `msg`. Release/return errors (B4) have a `code` and extra members.",
               "properties": {
                 "field": {
                   "type": "string"
                 },
                 "msg": {
                   "type": "string"
+                },
+                "code": {
+                  "type": "string",
+                  "enum": [
+                    "LICENCE_NOT_VERIFIED",
+                    "INVOICE_NOT_PAID",
+                    "PICKUP_PHOTOS_MISSING",
+                    "RETURN_PHOTOS_MISSING",
+                    "PHOTO_INVALID",
+                    "VEHICLE_NOT_RELEASABLE",
+                    "ODOMETER_BELOW_RECORD",
+                    "ODOMETER_BELOW_RELEASE"
+                  ]
                 }
-              },
-              "required": [
-                "field",
-                "msg"
-              ]
+              }
             }
           },
           "mfa_required": {
@@ -4284,7 +5409,14 @@
           },
           "status": {
             "type": "string",
-            "example": "PENDING_PAYMENT"
+            "example": "PENDING_PAYMENT",
+            "enum": [
+              "PENDING_PAYMENT",
+              "CONFIRMED",
+              "ACTIVE",
+              "COMPLETED",
+              "CANCELLED"
+            ]
           },
           "amount": {
             "type": "number",
@@ -4382,6 +5514,8 @@
             "enum": [
               "PENDING_PAYMENT",
               "CONFIRMED",
+              "ACTIVE",
+              "COMPLETED",
               "CANCELLED"
             ],
             "description": "ACTIVE/COMPLETED arrive in B4."
@@ -4562,6 +5696,14 @@
             "items": {
               "$ref": "#/components/schemas/Refund"
             }
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "RESERVATION",
+              "RETURN"
+            ],
+            "description": "B4: RETURN is the second invoice for a penalty or drop-off extra found at return (D-33)."
           }
         },
         "required": [
@@ -5593,6 +6735,20 @@
           },
           "odometer_km": {
             "type": "integer"
+          },
+          "odometer_at_last_pms": {
+            "type": "integer"
+          },
+          "since_pms_km": {
+            "type": "integer"
+          },
+          "pms_status": {
+            "type": "string",
+            "enum": [
+              "OK",
+              "WARNING",
+              "DUE"
+            ]
           }
         },
         "required": [
@@ -5860,6 +7016,582 @@
           "line_id",
           "reason"
         ]
+      },
+      "RentalPhotoRef": {
+        "type": "object",
+        "required": [
+          "angle",
+          "key"
+        ],
+        "properties": {
+          "angle": {
+            "type": "string",
+            "enum": [
+              "FRONT",
+              "REAR",
+              "LEFT",
+              "RIGHT",
+              "DETAIL"
+            ]
+          },
+          "key": {
+            "type": "string",
+            "description": "Object key from the presigned upload (rentals/<rental id>/...)."
+          }
+        }
+      },
+      "ReleaseIn": {
+        "type": "object",
+        "required": [
+          "odometer_km",
+          "fuel",
+          "photos"
+        ],
+        "properties": {
+          "odometer_km": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "fuel": {
+            "type": "string",
+            "enum": [
+              "EMPTY",
+              "QUARTER",
+              "HALF",
+              "THREE_QUARTER",
+              "FULL"
+            ]
+          },
+          "photos": {
+            "type": "array",
+            "maxItems": 12,
+            "items": {
+              "$ref": "#/components/schemas/RentalPhotoRef"
+            },
+            "description": "Pickup condition photos: FRONT, REAR, LEFT and RIGHT are all required."
+          }
+        }
+      },
+      "ReleaseResult": {
+        "type": "object",
+        "properties": {
+          "rental_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "RELEASED"
+            ]
+          },
+          "released_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "vehicle_id": {
+            "type": "integer"
+          },
+          "odometer_km": {
+            "type": "integer"
+          },
+          "fuel": {
+            "type": "string",
+            "enum": [
+              "EMPTY",
+              "QUARTER",
+              "HALF",
+              "THREE_QUARTER",
+              "FULL"
+            ]
+          },
+          "photos": {
+            "type": "integer"
+          }
+        }
+      },
+      "DamageIn": {
+        "type": "object",
+        "required": [
+          "severity",
+          "notes"
+        ],
+        "properties": {
+          "severity": {
+            "type": "string",
+            "enum": [
+              "MINOR",
+              "MODERATE",
+              "SEVERE"
+            ]
+          },
+          "notes": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 2000
+          },
+          "photos": {
+            "type": "array",
+            "maxItems": 6,
+            "items": {
+              "$ref": "#/components/schemas/RentalPhotoRef"
+            }
+          }
+        }
+      },
+      "ReturnIn": {
+        "type": "object",
+        "required": [
+          "odometer_km",
+          "fuel",
+          "return_branch",
+          "photos"
+        ],
+        "properties": {
+          "odometer_km": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "fuel": {
+            "type": "string",
+            "enum": [
+              "EMPTY",
+              "QUARTER",
+              "HALF",
+              "THREE_QUARTER",
+              "FULL"
+            ]
+          },
+          "return_branch": {
+            "type": "string",
+            "enum": [
+              "QC",
+              "MKT",
+              "NAIA"
+            ],
+            "description": "Where the car really came back. A desk agent can only use their own branch."
+          },
+          "photos": {
+            "type": "array",
+            "maxItems": 12,
+            "items": {
+              "$ref": "#/components/schemas/RentalPhotoRef"
+            }
+          },
+          "damage": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DamageIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "ReturnResult": {
+        "type": "object",
+        "properties": {
+          "rental_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "RETURNED"
+            ]
+          },
+          "returned_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "return_branch": {
+            "type": "string"
+          },
+          "odometer_km": {
+            "type": "integer"
+          },
+          "fuel": {
+            "type": "string",
+            "enum": [
+              "EMPTY",
+              "QUARTER",
+              "HALF",
+              "THREE_QUARTER",
+              "FULL"
+            ]
+          },
+          "hours_late": {
+            "type": "integer",
+            "description": "Whole hours late, rounded up (BR2)."
+          },
+          "dropoff_pending": {
+            "type": "boolean",
+            "description": "True while the cross-branch fee amount is not set (D-23/D-27): nothing was charged."
+          },
+          "damage_report_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "return_invoice": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "invoice_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "amount": {
+                    "type": "number"
+                  },
+                  "status": {
+                    "type": "string"
+                  },
+                  "lines": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/InvoiceLine"
+                    }
+                  }
+                }
+              }
+            ],
+            "description": "A second invoice (kind RETURN) when a penalty or drop-off extra is due; null when nothing is due. The customer pays it through POST /invoices/{id}/checkout."
+          }
+        }
+      },
+      "RentalSummary": {
+        "type": "object",
+        "properties": {
+          "rental_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "reservation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "READY",
+              "RELEASED",
+              "OVERDUE",
+              "RETURNED",
+              "CANCELLED"
+            ]
+          },
+          "vehicle_id": {
+            "type": "integer"
+          },
+          "plate": {
+            "type": "string"
+          },
+          "vehicle_class": {
+            "type": "string"
+          },
+          "pickup_branch": {
+            "type": "string"
+          },
+          "return_branch": {
+            "type": "string",
+            "description": "Planned return branch."
+          },
+          "start": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "end": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "invoice_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hours_late_so_far": {
+            "type": "integer",
+            "description": "Only in the dashboard's overdue list."
+          }
+        }
+      },
+      "Rental": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/RentalSummary"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "customer_id": {
+                "type": "string"
+              },
+              "released_at": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "release_odometer_km": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "release_fuel": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "overdue_at": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "returned_at": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "actual_return_branch": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "return_odometer_km": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "return_fuel": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "hours_late": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "dropoff_pending": {
+                "type": "boolean"
+              },
+              "return_invoice_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "photos": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "phase": {
+                      "type": "string",
+                      "enum": [
+                        "PICKUP",
+                        "RETURN",
+                        "DAMAGE"
+                      ]
+                    },
+                    "angle": {
+                      "type": "string",
+                      "enum": [
+                        "FRONT",
+                        "REAR",
+                        "LEFT",
+                        "RIGHT",
+                        "DETAIL"
+                      ]
+                    },
+                    "url": {
+                      "type": "string",
+                      "description": "Short-lived (5 min) presigned link."
+                    }
+                  }
+                }
+              },
+              "damage_report": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "RentalList": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RentalSummary"
+            }
+          }
+        }
+      },
+      "TodayBoard": {
+        "type": "object",
+        "properties": {
+          "branch": {
+            "type": "string"
+          },
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "pickups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RentalSummary"
+            }
+          },
+          "returns": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RentalSummary"
+            }
+          },
+          "overdue": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RentalSummary"
+            }
+          },
+          "counts": {
+            "type": "object",
+            "properties": {
+              "pickups": {
+                "type": "integer"
+              },
+              "returns": {
+                "type": "integer"
+              },
+              "overdue": {
+                "type": "integer"
+              }
+            }
+          }
+        }
+      },
+      "PresignRentalPhotoIn": {
+        "type": "object",
+        "required": [
+          "content_type"
+        ],
+        "properties": {
+          "content_type": {
+            "type": "string",
+            "enum": [
+              "image/jpeg",
+              "image/png",
+              "image/webp"
+            ]
+          }
+        }
+      },
+      "MaintenanceRecord": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "odometer_km": {
+            "type": "integer"
+          },
+          "notes": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "recorded_by": {
+            "type": "string"
+          },
+          "performed_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "Maintenance": {
+        "type": "object",
+        "properties": {
+          "vehicle_id": {
+            "type": "integer"
+          },
+          "odometer_km": {
+            "type": "integer"
+          },
+          "odometer_at_last_pms": {
+            "type": "integer"
+          },
+          "since_pms_km": {
+            "type": "integer"
+          },
+          "pms_status": {
+            "type": "string",
+            "enum": [
+              "OK",
+              "WARNING",
+              "DUE"
+            ]
+          },
+          "next_pms_due_at_km": {
+            "type": "integer"
+          },
+          "records": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MaintenanceRecord"
+            }
+          }
+        }
+      },
+      "MaintenanceIn": {
+        "type": "object",
+        "properties": {
+          "odometer_km": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Omit to use the current odometer; below it is 422."
+          },
+          "notes": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 1000
+          }
+        }
       }
     }
   }

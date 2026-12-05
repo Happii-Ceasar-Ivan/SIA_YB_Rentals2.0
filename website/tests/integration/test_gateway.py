@@ -10,7 +10,7 @@ import pytest
 from auth_helpers import customer, flush_rate_limits
 from helpers import ENV, free_window, new_key, reservation_body, signed_headers, webhook_bytes
 
-GW = "http://localhost:8080"
+GW = "http://127.0.0.1:8080"
 SITE = ENV["SITE_ORIGIN"]
 AVAIL = "/api/v1/vehicles/availability?start=2031-03-01T08:00:00%2B08:00&end=2031-03-03T08:00:00%2B08:00"
 RANGE = {"start": "2031-03-01T08:00:00+08:00", "end": "2031-03-03T08:00:00+08:00"}
@@ -18,7 +18,7 @@ RANGE = {"start": "2031-03-01T08:00:00+08:00", "end": "2031-03-03T08:00:00+08:00
 
 def raw_get(path: str, method: str = "GET") -> int:
     """Send the path byte-for-byte (httpx would normalise `..` and percent-escapes)."""
-    c = http.client.HTTPConnection("localhost", 8080, timeout=10)
+    c = http.client.HTTPConnection("127.0.0.1", 8080, timeout=10)
     try:
         c.putrequest(method, path, skip_accept_encoding=True)
         c.endheaders()

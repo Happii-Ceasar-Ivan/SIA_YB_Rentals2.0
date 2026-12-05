@@ -21,8 +21,8 @@ from auth_helpers import GW, customer, flush_rate_limits, staff
 from helpers import BILLING, BOOKING, POC, free_window, new_key, psql, signed_headers, webhook_bytes
 
 SERVICES = ("billing", "booking", "fleet")
-HEALTH = {"billing": "http://localhost:8002/health", "booking": "http://localhost:8001/health",
-          "fleet": "http://localhost:8006/health"}
+HEALTH = {"billing": "http://127.0.0.1:8002/health", "booking": "http://127.0.0.1:8001/health",
+          "fleet": "http://127.0.0.1:8006/health"}
 
 
 def compose(*args):

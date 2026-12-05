@@ -480,6 +480,18 @@ async def add_licence(body: LicenceIn, request: Request):
     return {"id": str(row["id"]), "status": row["status"]}
 
 
+@app.get("/internal/v1/users/{user_id}/licence-status")
+async def licence_status(user_id: uuid.UUID, request: Request):
+    """B4 release check (BR4): does this customer hold a VERIFIED licence, and until when?
+    Service-internal only (not routed by the gateway; any identity headers -> 403). Returns no
+    licence number, image or personal data."""
+    if not identity(request).internal:
+        return problem(403, "Forbidden")
+    expiry = await state["pool"].fetchval(
+        """SELECT max(expiry) FROM customer.licences WHERE user_id = $1 AND status = 'VERIFIED'""", user_id)
+    return {"verified": expiry is not None, "expiry": expiry.isoformat() if expiry else None}
+
+
 @app.get("/v1/licences/{licence_id}")
 async def get_licence(licence_id: uuid.UUID, request: Request):
     """Licences are not tied to a branch: any branch_staff (desk agent) may review one."""

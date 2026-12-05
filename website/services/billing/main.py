@@ -36,8 +36,8 @@ import httpx
 from fastapi import FastAPI, Request
 from pydantic import BaseModel, Field, ValidationError, condecimal, field_validator, model_validator
 
-from rules.overdue import RATES_PHP_PER_HOUR, overdue_penalty
-from rules.pricing import build_quote
+from rules.overdue import hours_late_between, penalty_amount
+from rules.pricing import build_quote, return_charges
 from shared.authz import BadIdentity, can_read, identity
 from shared.common import create_pool, problem
 from shared.events import EventBus
@@ -142,6 +142,7 @@ async def _rate_card() -> dict:
         log.error("fleet rate card unavailable: %s", exc)
         raise FleetUnavailable() from exc
     return {"daily": {c["vehicle_class"]: Decimal(str(c["daily_rate"])) for c in body["classes"]},
+            "hourly": {c["vehicle_class"]: Decimal(str(c["overdue_hourly_rate"])) for c in body["classes"]},
             "fees": {frozenset((f["from"], f["to"])): None if f["fee"] is None else Decimal(str(f["fee"]))
                      for f in body["dropoff_fees"]}}
 
@@ -175,7 +176,7 @@ async def _view(conn, inv, staff: bool) -> dict:
             item["waives_line_id"] = ln["waives_line_id"]
         out_lines.append(item)
     return {"invoice_id": str(inv["id"]), "reservation_id": str(inv["reservation_id"]), "currency": "PHP",
-            "amount": float(inv["amount"]), "status": inv["status"], "paid_at": inv["paid_at"],
+            "kind": inv["kind"], "amount": float(inv["amount"]), "status": inv["status"], "paid_at": inv["paid_at"],
             "voided_at": inv["voided_at"], "void_reason": inv["void_reason"], "lines": out_lines,
             "payments": [dict(p) | {"amount": float(p["amount"])} for p in pays],
             "refunds": [{"id": str(r["id"]), "amount": float(r["amount"]), "reason": r["reason"],
@@ -288,7 +289,8 @@ async def close_invoice(reservation_id: uuid.UUID, reason: str) -> int:
     async with state["pool"].acquire() as conn:
         async with conn.transaction():
             inv = await conn.fetchrow(
-                "SELECT id, reservation_id, status, customer_id FROM billing.invoices WHERE reservation_id = $1 FOR UPDATE",
+                """SELECT id, reservation_id, status, customer_id FROM billing.invoices
+                   WHERE reservation_id = $1 AND kind = 'RESERVATION' FOR UPDATE""",
                 reservation_id)
             if inv is None:
                 log.warning("no invoice for closed reservation", extra={"reservation_id": str(reservation_id)})
@@ -378,12 +380,13 @@ async def create_invoice(body: InvoiceIn):
         async with conn.transaction():
             row = await conn.fetchrow(
                 """INSERT INTO billing.invoices (reservation_id, amount, customer_id, branch)
-                   VALUES ($1, $2, $3, $4) ON CONFLICT (reservation_id) DO NOTHING
+                   VALUES ($1, $2, $3, $4) ON CONFLICT (reservation_id, kind) DO NOTHING
                    RETURNING id, reservation_id, amount, status""",
                 body.reservation_id, total, body.customer_id, body.branch)
             if row is None:   # same reservation again: return the existing invoice unchanged
                 row = await conn.fetchrow(
-                    "SELECT id, reservation_id, amount, status FROM billing.invoices WHERE reservation_id = $1",
+                    """SELECT id, reservation_id, amount, status FROM billing.invoices
+                       WHERE reservation_id = $1 AND kind = 'RESERVATION'""",
                     body.reservation_id)
             else:
                 for ln in quote["lines"]:
@@ -424,17 +427,104 @@ async def add_penalty_line(invoice_id: uuid.UUID, body: PenaltyIn):
             if rental is None:
                 return problem(409, "Invoice has no lines", "Created before B3; it cannot take new lines")
             vclass = json.loads(rental["details"]).get("vehicle_class")
-            amount = Decimal(str(overdue_penalty(body.hours_late, vclass)))
+            hourly = (await _rate_card())["hourly"][vclass]       # B4: money from the rate card
+            amount = penalty_amount(body.hours_late, hourly)
             await conn.execute(
                 """INSERT INTO billing.invoice_lines (invoice_id, code, quantity, unit_amount, amount, details)
                    VALUES ($1, 'PENALTY', $2, $3, $4, $5::jsonb)""",
-                invoice_id, ceil(body.hours_late), Decimal(str(RATES_PHP_PER_HOUR[vclass])), amount,
+                invoice_id, ceil(body.hours_late), hourly, amount,
                 json.dumps({"hours_late": body.hours_late}))
             total = await _recompute_total(conn, invoice_id)
             await _audit(conn, "system", "invoice.penalty", str(invoice_id),
                          {"hours_late": body.hours_late, "amount": str(amount), "total": str(total)})
             inv = await conn.fetchrow("SELECT * FROM billing.invoices WHERE id = $1", invoice_id)
             return await _view(conn, inv, staff=True)
+
+
+class ReturnInvoiceIn(BaseModel):
+    """Rental -> billing at return (D-33). Times and branches only: billing computes every amount."""
+    reservation_id: uuid.UUID
+    rental_id: uuid.UUID
+    end_at: datetime            # the (possibly extended) agreed end time
+    returned_at: datetime       # the rental service's own clock at return
+    pickup_branch: Branch
+    planned_return_branch: Branch
+    return_branch: Branch
+
+    @model_validator(mode="after")
+    def check_tz(self):
+        if self.end_at.tzinfo is None or self.returned_at.tzinfo is None:
+            raise ValueError("end_at and returned_at need a timezone")
+        return self
+
+
+@app.post("/internal/v1/return-invoices", status_code=201)
+async def create_return_invoice(body: ReturnInvoiceIn, request: Request):
+    """FR-RENT-002 / FR-PAY-004 / D-33: penalty and drop-off extra found at return go on a second
+    invoice (kind RETURN), so the paid booking invoice never changes. Nothing due -> no invoice.
+    Idempotent per reservation: a repeated call returns the same invoice."""
+    if not identity(request).internal:
+        return problem(403, "Forbidden")      # service-to-service only, like the other /internal routes
+    hours = hours_late_between(body.end_at, body.returned_at)
+    if hours > 24 * 365:
+        return problem(422, "Implausible lateness", f"{hours} hours")
+    card = await _rate_card()
+    async with state["pool"].acquire() as conn:
+        async with conn.transaction():
+            base = await conn.fetchrow(
+                """SELECT * FROM billing.invoices WHERE reservation_id = $1 AND kind = 'RESERVATION'
+                   FOR UPDATE""", body.reservation_id)
+            if base is None:
+                return problem(409, "No booking invoice", "The reservation has no invoice to settle against")
+            rental = await _rental_line(conn, base["id"])
+            if rental is None:
+                return problem(409, "Invoice has no lines", "Created before B3; it cannot be settled at return")
+            vclass = json.loads(rental["details"]).get("vehicle_class")
+            if vclass not in card["hourly"]:
+                return problem(422, "Unknown vehicle class", str(vclass))
+            charged = await conn.fetchval(
+                "SELECT coalesce(sum(amount), 0) FROM billing.invoice_lines WHERE invoice_id = $1 AND code = 'DROPOFF'",
+                base["id"])
+            try:
+                res = return_charges(pickup=body.pickup_branch, planned_return=body.planned_return_branch,
+                                     actual_return=body.return_branch, fees=card["fees"],
+                                     dropoff_already_charged=Decimal(charged), hours_late=hours,
+                                     hourly_rate=card["hourly"][vclass])
+            except ValueError as exc:
+                return problem(422, "Cannot price this return", str(exc))
+            existing = await conn.fetchrow(
+                "SELECT * FROM billing.invoices WHERE reservation_id = $1 AND kind = 'RETURN'", body.reservation_id)
+            if existing is not None:      # same return again: the same invoice (pending flag re-derived)
+                recorded = await conn.fetchval(
+                    "SELECT quantity FROM billing.invoice_lines WHERE invoice_id = $1 AND code = 'PENALTY'",
+                    existing["id"])
+                return await _return_view(conn, existing, recorded or 0, res["dropoff_pending"])
+            if not res["lines"]:
+                return {"invoice_id": None, "amount": 0.0, "status": None, "hours_late": hours,
+                        "dropoff_pending": res["dropoff_pending"], "lines": []}
+            inv = await conn.fetchrow(
+                """INSERT INTO billing.invoices (reservation_id, amount, customer_id, branch, kind, rental_id)
+                   VALUES ($1, $2, $3, $4, 'RETURN', $5) RETURNING *""",
+                body.reservation_id, res["total"], base["customer_id"], base["branch"], body.rental_id)
+            for ln in res["lines"]:
+                details = {k: ln[k] for k in ("from", "to", "hours_late") if k in ln}
+                await conn.execute(
+                    """INSERT INTO billing.invoice_lines (invoice_id, code, quantity, unit_amount, amount, details)
+                       VALUES ($1, $2, $3, $4, $5, $6::jsonb)""",
+                    inv["id"], ln["code"], ln["quantity"], ln["unit_amount"], ln["amount"], json.dumps(details))
+            if await _recompute_total(conn, inv["id"]) != res["total"]:
+                raise RuntimeError("return invoice total differs from its lines")
+            await _audit(conn, "system", "invoice.return_create", str(inv["id"]),
+                         {"reservation_id": str(body.reservation_id), "rental_id": str(body.rental_id),
+                          "hours_late": hours, "amount": str(res["total"]), "return_branch": body.return_branch})
+            inv = await conn.fetchrow("SELECT * FROM billing.invoices WHERE id = $1", inv["id"])
+            return await _return_view(conn, inv, hours, res["dropoff_pending"])
+
+
+async def _return_view(conn, inv, hours: int, pending: bool | None) -> dict:
+    view = await _view(conn, inv, staff=True)
+    return {"invoice_id": view["invoice_id"], "amount": view["amount"], "status": view["status"],
+            "hours_late": hours, "dropoff_pending": pending, "lines": view["lines"]}
 
 
 @app.get("/v1/invoices/{invoice_id}")
@@ -515,6 +605,12 @@ async def waive_line(invoice_id: uuid.UUID, body: WaiverIn, request: Request):
             await _audit(conn, ident.user_id, "invoice.waiver", str(invoice_id),
                          {"line_id": line["id"], "line_code": line["code"], "amount": str(line["amount"]),
                           "reason": body.reason, "total_before": str(before), "total_after": str(total)})
+            if total == 0 and inv["kind"] == "RETURN":
+                # Everything on a return invoice was waived: nothing to pay (checkout refuses 0), so close it.
+                await conn.execute(
+                    """UPDATE billing.invoices SET status = 'VOID', voided_at = now(), void_reason = 'FULLY_WAIVED'
+                       WHERE id = $1""", invoice_id)
+                await _audit(conn, ident.user_id, "invoice.void", str(invoice_id), {"reason": "FULLY_WAIVED"})
             inv = await conn.fetchrow("SELECT * FROM billing.invoices WHERE id = $1", invoice_id)
             return await _view(conn, inv, staff=True)
 
@@ -545,7 +641,7 @@ async def payment_webhook(request: Request):
     async with state["pool"].acquire() as conn:
         async with conn.transaction():
             inv = await conn.fetchrow(
-                "SELECT id, reservation_id, amount, status, customer_id FROM billing.invoices WHERE id = $1 FOR UPDATE",
+                "SELECT id, reservation_id, amount, status, customer_id, kind FROM billing.invoices WHERE id = $1 FOR UPDATE",
                 evt.invoice_id)
             if inv is None:
                 return problem(404, "Invoice not found")
@@ -579,7 +675,7 @@ async def payment_webhook(request: Request):
                 await enqueue(conn, "billing", "billing.payment.confirmed",
                               {"invoice_id": str(evt.invoice_id), "reservation_id": str(inv["reservation_id"]),
                                "customer_id": inv["customer_id"], "amount": float(evt.amount),
-                               "provider": evt.provider, "gatewayRef": evt.gatewayRef},
+                               "kind": inv["kind"], "provider": evt.provider, "gatewayRef": evt.gatewayRef},
                               message_id=f"billing.payment.confirmed:{evt.gatewayRef}")
                 result = {"accepted": True, "duplicate": False, "gatewayRef": evt.gatewayRef,
                           "invoice_status": "PAID"}

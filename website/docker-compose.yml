@@ -47,6 +47,7 @@ services:
       NOTIFICATION_DB_PASSWORD: ${NOTIFICATION_DB_PASSWORD}
       CUSTOMER_DB_PASSWORD: ${CUSTOMER_DB_PASSWORD}
       FLEET_DB_PASSWORD: ${FLEET_DB_PASSWORD}
+      RENTAL_DB_PASSWORD: ${RENTAL_DB_PASSWORD}
     depends_on:
       postgres: { condition: service_healthy }
     restart: "no"
@@ -87,8 +88,10 @@ services:
       BILLING_URL: http://billing:8002
       CUSTOMER_URL: http://customer:8005
       FLEET_URL: http://fleet:8006
+      RENTAL_URL: http://rental:8007
       JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
     depends_on:
+      rental: { condition: service_healthy }
       fleet: { condition: service_healthy }
       booking: { condition: service_healthy }
       billing: { condition: service_healthy }
@@ -118,6 +121,48 @@ services:
       <<: *appenv
       PORT: "8006"
       DATABASE_URL: postgresql://fleet_svc:${FLEET_DB_PASSWORD}@postgres:5432/${POSTGRES_DB}
+
+  # B4: release, return, desk dashboard, damage reports (FR-RENT-001..004, FR-DMG-001).
+  rental:
+    <<: *app
+    command: uvicorn rental.main:app --host 0.0.0.0 --port 8007 --no-access-log --no-server-header
+    ports: ["127.0.0.1:8007:8007"]
+    environment:
+      <<: *appenv
+      PORT: "8007"
+      DATABASE_URL: postgresql://rental_svc:${RENTAL_DB_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      CUSTOMER_URL: http://customer:8005
+      BILLING_URL: http://billing:8002
+      FLEET_URL: http://fleet:8006
+      BOOKING_URL: http://booking:8001
+      MINIO_ENDPOINT: minio:9000
+      MINIO_PUBLIC_ENDPOINT: ${MINIO_PUBLIC_ENDPOINT}
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
+      MINIO_BUCKET: rental-photos
+      # POST /internal/v1/jobs/run lets the NFR-REL-002 test pretend the clock moved: local test stack only.
+      RENTAL_TEST_DRIVER: ${RENTAL_TEST_DRIVER:-1}
+    depends_on:
+      <<: *appdeps
+      fleet: { condition: service_healthy }
+      billing: { condition: service_healthy }
+      customer: { condition: service_healthy }
+      booking: { condition: service_healthy }
+      minio: { condition: service_started }
+
+  # B4-2: hourly overdue + PMS jobs in their own container (NFR-REL-002). It keeps no state:
+  # every hour it ran is a row in rental.job_runs, so a restart catches up exactly once.
+  rental-scheduler:
+    <<: *app
+    command: python -m rental.scheduler
+    healthcheck: { disable: true }
+    environment:
+      <<: *appenv
+      DATABASE_URL: postgresql://rental_svc:${RENTAL_DB_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      FLEET_URL: http://fleet:8006
+    depends_on:
+      <<: *appdeps
+      fleet: { condition: service_healthy }
 
   billing:
     <<: *app

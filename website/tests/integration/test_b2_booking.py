@@ -185,12 +185,17 @@ def test_cancel_or_extend_someone_elses_reservation_404(cust):
     assert psql(f"SELECT status FROM booking.reservations WHERE id = '{rid}'") == "PENDING_PAYMENT"
 
 
-def test_cancel_unknown_id_404_and_staff_403(cust):
+def test_cancel_unknown_id_404_and_other_staff_roles_403(cust):
+    """B4: a desk agent (branch_staff) may now cancel for a customer of their branch, so an unknown id is 404
+    for them too (no existence leak); the roles that still may not cancel (fleet_admin) get 403."""
     assert httpx.post(f"{GW}/api/v1/reservations/{uuid.uuid4()}/cancel",
                       headers=cust["headers"]).status_code == 404
     desk = staff("branch_staff")
     assert httpx.post(f"{GW}/api/v1/reservations/{uuid.uuid4()}/cancel",
-                      headers=desk["headers"]).status_code == 403
+                      headers=desk["headers"]).status_code == 404
+    admin = staff("fleet_admin")
+    assert httpx.post(f"{GW}/api/v1/reservations/{uuid.uuid4()}/cancel",
+                      headers=admin["headers"]).status_code == 403
 
 
 def test_extend_ok_then_into_overlap_409(cust):

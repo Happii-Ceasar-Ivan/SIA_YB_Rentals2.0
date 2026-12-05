@@ -20,6 +20,8 @@ def _gateway_routes():
                 uuid_src = ast.literal_eval(node.value)
             elif node.targets[0].id == "VEHICLE_ID":   # B2: integer path ids
                 assert ast.literal_eval(node.value) == "[0-9]{1,9}"
+            elif node.targets[0].id == "BRANCH_ID":   # B4: branch code path ids
+                assert ast.literal_eval(node.value) == "QC|MKT|NAIA"
             elif node.targets[0].id == "ROUTES":
                 routes_node = node.value
     assert uuid_src and routes_node is not None
@@ -34,7 +36,7 @@ def _gateway_routes():
         else:
             text = ast.literal_eval(arg)
         text = text.removeprefix("^").removesuffix("$")
-        text = re.sub(r"\(\?P<(\w+)>\{(?:UUID|VEHICLE_ID)\}\)", r"{\1}", text)
+        text = re.sub(r"\(\?P<(\w+)>\{(?:UUID|VEHICLE_ID|BRANCH_ID)\}\)", r"{\1}", text)
         assert "(" not in text, f"unconverted regex: {text}"
         out.add((method, text))
     return out
@@ -51,7 +53,7 @@ def _ops(doc):
 def test_valid_json_and_version():
     doc = _contract()
     assert doc["openapi"] == "3.1.0"
-    assert doc["info"]["version"] == "1.0.0-b3"
+    assert doc["info"]["version"] == "1.0.0-b4"
     assert doc["servers"] == [{"url": "/"}]
     assert {"bearerAuth", "refreshCookie", "csrfHeader"} <= set(doc["components"]["securitySchemes"])
 
