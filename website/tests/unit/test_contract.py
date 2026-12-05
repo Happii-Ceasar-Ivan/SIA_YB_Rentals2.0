@@ -18,6 +18,8 @@ def _gateway_routes():
         if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name):
             if node.targets[0].id == "UUID":
                 uuid_src = ast.literal_eval(node.value)
+            elif node.targets[0].id == "VEHICLE_ID":   # B2: integer path ids
+                assert ast.literal_eval(node.value) == "[0-9]{1,9}"
             elif node.targets[0].id == "ROUTES":
                 routes_node = node.value
     assert uuid_src and routes_node is not None
@@ -27,11 +29,12 @@ def _gateway_routes():
         call = tup.elts[1]  # re.compile(<str or f-string>)
         arg = call.args[0]
         if isinstance(arg, ast.JoinedStr):
-            text = "".join(p.value if isinstance(p, ast.Constant) else "{UUID}" for p in arg.values)
+            text = "".join(p.value if isinstance(p, ast.Constant) else "{" + p.value.id + "}"
+                           for p in arg.values)
         else:
             text = ast.literal_eval(arg)
         text = text.removeprefix("^").removesuffix("$")
-        text = re.sub(r"\(\?P<(\w+)>\{UUID\}\)", r"{\1}", text)
+        text = re.sub(r"\(\?P<(\w+)>\{(?:UUID|VEHICLE_ID)\}\)", r"{\1}", text)
         assert "(" not in text, f"unconverted regex: {text}"
         out.add((method, text))
     return out
@@ -48,7 +51,7 @@ def _ops(doc):
 def test_valid_json_and_version():
     doc = _contract()
     assert doc["openapi"] == "3.1.0"
-    assert doc["info"]["version"] == "1.0.0-b1"
+    assert doc["info"]["version"] == "1.0.0-b2"
     assert doc["servers"] == [{"url": "/"}]
     assert {"bearerAuth", "refreshCookie", "csrfHeader"} <= set(doc["components"]["securitySchemes"])
 

@@ -70,7 +70,7 @@ def create_staff(role: str, branch: str | None = None) -> dict:
     return {"email": email, "password": PASSWORD, "user_id": out.stdout.strip().splitlines()[-1]}
 
 
-def staff(role: str = "branch_staff", branch: str | None = "Quezon City") -> dict:
+def staff(role: str = "branch_staff", branch: str | None = "QC") -> dict:
     """A staff account that has enrolled TOTP; returns its session and TOTP secret."""
     acct = create_staff(role, branch if role == "branch_staff" else None)
     first = login(acct["email"], acct["password"])

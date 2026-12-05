@@ -7,6 +7,13 @@ No-double-booking guard (BR1), two layers:
      guarantee. Even if the lock expires or Redis is down, an overlapping insert
      fails with exclusion_violation and is turned into 409.
 Idempotency-Key: the first response for a key is stored and replayed verbatim.
+
+B2: prices come from the fleet service rate card (D-25) through rules.pricing; the
+browser never sends a price. Unpaid holds expire after BOOKING_HOLD_MINUTES (D-28) and
+become CANCELLED/HOLD_EXPIRED, so the no_double_booking filter is unchanged.
+booking.vehicles is a read copy of fleet.vehicles (D-26), same ids, updated from
+fleet.vehicle.upserted (only newer versions apply); MAINTENANCE/OVERDUE/RETIRED are never
+offered (BR7).
 """
 import asyncio
 import hashlib
@@ -17,9 +24,10 @@ import random
 import time
 import uuid
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from math import ceil
+from typing import Literal
 
 import asyncpg
 import httpx
@@ -28,6 +36,7 @@ from fastapi import FastAPI, Header, Query, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field, model_validator
 
+from rules.pricing import build_quote
 from shared.authz import BadIdentity, can_read, identity
 from shared.common import create_pool, problem
 from shared.events import EventBus
@@ -39,6 +48,13 @@ setup_logging("booking")
 log = logging.getLogger("booking")
 LOCK_TTL_MS = 5000
 LOCK_WAIT_S = 3.0
+HOLD_MINUTES = int(os.environ.get("BOOKING_HOLD_MINUTES", "15"))
+HOLD_SWEEP_S = int(os.environ.get("BOOKING_HOLD_SWEEP_SECONDS", "60"))
+RATE_CACHE_S = 30.0          # display rates on availability only; quotes always fetch fresh
+NOT_OFFERED = ("MAINTENANCE", "OVERDUE", "RETIRED")   # BR7 (+ retired vehicles)
+OPEN_STATUSES = ("PENDING_PAYMENT", "CONFIRMED")     # may be cancelled or extended
+Branch = Literal["QC", "MKT", "NAIA"]
+VehicleClass = Literal["ECONOMY_SEDAN", "FAMILY_SUV", "PREMIUM_VAN"]
 
 # Release only if we still own the lock (token compare), atomically.
 RELEASE_LUA = """
@@ -56,6 +72,7 @@ class ReservationIn(BaseModel):
     customer_id: str | None = Field(default=None, min_length=1, max_length=64)
     start: datetime
     end: datetime
+    return_branch: Branch | None = None      # default: the vehicle's (pickup) branch
 
     @model_validator(mode="after")
     def check_range(self):
@@ -66,7 +83,99 @@ class ReservationIn(BaseModel):
         return self
 
 
+class QuoteIn(BaseModel):
+    vehicle_id: int = Field(gt=0)
+    start: datetime
+    end: datetime
+    return_branch: Branch | None = None
+
+    @model_validator(mode="after")
+    def check_range(self):
+        if self.start.tzinfo is None or self.end.tzinfo is None:
+            raise ValueError("start and end must include a timezone offset")
+        if self.end <= self.start:
+            raise ValueError("end must be after start")
+        return self
+
+
+class ExtendIn(BaseModel):
+    new_end: datetime
+
+    @model_validator(mode="after")
+    def check_tz(self):
+        if self.new_end.tzinfo is None:
+            raise ValueError("new_end must include a timezone offset")
+        return self
+
+
 state: dict = {}
+
+
+class FleetUnavailable(Exception):
+    pass
+
+
+async def rate_card(fresh: bool = True) -> dict:
+    """{'daily': {class: Decimal}, 'fees': {frozenset: Decimal|None}} from the fleet service.
+    fresh=False may use a copy up to RATE_CACHE_S old (display only, never for money)."""
+    cached = state.get("rates")
+    if not fresh and cached and time.monotonic() - cached[0] < RATE_CACHE_S:
+        return cached[1]
+    try:
+        r = await state["fleet"].get("/v1/rates", headers=outgoing_headers())
+        r.raise_for_status()
+        body = r.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        log.error("fleet rate card unavailable: %s", exc)
+        raise FleetUnavailable() from exc
+    card = {"daily": {c["vehicle_class"]: Decimal(str(c["daily_rate"])) for c in body["classes"]},
+            "fees": {frozenset((f["from"], f["to"])): None if f["fee"] is None else Decimal(str(f["fee"]))
+                     for f in body["dropoff_fees"]}}
+    state["rates"] = (time.monotonic(), card)
+    return card
+
+
+def _quote(card: dict, vehicle, body) -> tuple[Decimal, dict]:
+    return build_quote(daily_rate=card["daily"][vehicle["vehicle_class"]], pickup=vehicle["branch"],
+                       return_branch=body.return_branch or vehicle["branch"],
+                       start=body.start, end=body.end, fees=card["fees"])
+
+
+async def _audit(conn, actor: str, action: str, entity: str, entity_id: str, details: dict) -> None:
+    await conn.execute(
+        """INSERT INTO booking.audit_log (actor, action, entity, entity_id, details)
+           VALUES ($1, $2, $3, $4, $5::jsonb)""", actor, action, entity, entity_id, json.dumps(details))
+
+
+async def sweep_holds() -> list:
+    """FR-BOOK-007 / D-28: unpaid holds older than HOLD_MINUTES -> CANCELLED (HOLD_EXPIRED)."""
+    async with state["pool"].acquire() as conn:
+        async with conn.transaction():
+            rows = await conn.fetch(
+                """UPDATE booking.reservations
+                   SET status = 'CANCELLED', cancel_reason = 'HOLD_EXPIRED', cancelled_at = now()
+                   WHERE status = 'PENDING_PAYMENT' AND created_at < now() - make_interval(mins => $1)
+                   RETURNING id, vehicle_id, customer_id""", HOLD_MINUTES)
+            for r in rows:
+                await _audit(conn, "system", "reservation.expire", "reservation", str(r["id"]),
+                             {"reason": "HOLD_EXPIRED"})
+    for r in rows:
+        await state["bus"].publish("booking.expired",
+                                   {"reservation_id": str(r["id"]), "vehicle_id": r["vehicle_id"],
+                                    "customer_id": r["customer_id"], "reason": "HOLD_EXPIRED"},
+                                   message_id=f"booking.expired:{r['id']}")
+    if rows:
+        log.info("holds expired", extra={"count": len(rows)})
+    return rows
+
+
+async def _hold_sweeper() -> None:
+    while True:
+        await asyncio.sleep(HOLD_SWEEP_S)
+        try:
+            await sweep_holds()
+        except Exception:  # keep the loop alive; the next sweep retries
+            log.exception("hold sweep failed")
 
 
 async def on_payment_confirmed(message) -> None:
@@ -88,6 +197,12 @@ async def _on_payment_confirmed(message) -> None:
                RETURNING id, vehicle_id, customer_id""",
             uuid.UUID(evt["reservation_id"]),
         )
+        if row is None:
+            status = await state["pool"].fetchval(
+                "SELECT status FROM booking.reservations WHERE id = $1", uuid.UUID(evt["reservation_id"]))
+            if status == "CANCELLED":
+                # Paid after the hold expired or was cancelled: needs a refund (B3).
+                log.error("payment for a cancelled reservation", extra={"reservation_id": evt.get("reservation_id")})
         if row:  # only the first delivery changes state (idempotent consumer)
             await state["bus"].publish(
                 "booking.confirmed",
@@ -97,19 +212,54 @@ async def _on_payment_confirmed(message) -> None:
             )
 
 
+async def on_vehicle_upserted(message) -> None:
+    """fleet.vehicle.upserted -> upsert the read copy (D-26). Idempotent; an older or equal
+    version never overwrites a newer one, so redelivery and reordering are harmless."""
+    tokens = set_context_from_headers(message.headers)
+    try:
+        async with message.process(requeue=True):   # DB down etc. -> requeued
+            try:
+                v = json.loads(message.body)
+                await _upsert_copy(v)
+            except (ValueError, KeyError, TypeError, asyncpg.exceptions.DataError,
+                    asyncpg.exceptions.IntegrityConstraintViolationError):
+                # Malformed: drop (acked) instead of looping; POST fleet /internal/v1/vehicles/resync repairs.
+                log.error("bad fleet.vehicle.upserted message dropped", extra={"message_id": message.message_id})
+    finally:
+        reset_context(tokens)
+
+
+async def _upsert_copy(v: dict) -> None:
+    await state["pool"].execute(
+                """INSERT INTO booking.vehicles (id, plate, vehicle_class, branch, odometer_km, status, version)
+                   VALUES ($1, $2, $3, $4, $5, $6, $7)
+                   ON CONFLICT (id) DO UPDATE SET plate = EXCLUDED.plate, vehicle_class = EXCLUDED.vehicle_class,
+                       branch = EXCLUDED.branch, odometer_km = EXCLUDED.odometer_km, status = EXCLUDED.status,
+                       version = EXCLUDED.version
+                   WHERE booking.vehicles.version < EXCLUDED.version""",
+                int(v["id"]), v["plate"], v["vehicle_class"], v["branch"], int(v["odometer_km"]),
+                v["status"], int(v["version"]))
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     state["pool"] = await create_pool()
     state["redis"] = aioredis.from_url(os.environ["REDIS_URL"])
     state["release"] = state["redis"].register_script(RELEASE_LUA)
     state["http"] = httpx.AsyncClient(base_url=os.environ["BILLING_URL"], timeout=5.0)
+    state["fleet"] = httpx.AsyncClient(base_url=os.environ["FLEET_URL"], timeout=5.0)
     bus = EventBus()
     await bus.connect()
     state["bus"] = bus
     q = await bus.declare_queue("booking.payment.q", ["billing.payment.confirmed"])
     await q.consume(on_payment_confirmed)
+    vq = await bus.declare_queue("booking.fleet.q", ["fleet.vehicle.upserted"])
+    await vq.consume(on_vehicle_upserted)
+    sweeper = asyncio.create_task(_hold_sweeper())
     yield
+    sweeper.cancel()
     await state["http"].aclose()
+    await state["fleet"].aclose()
     await state["redis"].aclose()
     await bus.close()
     await state["pool"].close()
@@ -124,6 +274,11 @@ async def bad_identity(request: Request, exc: BadIdentity):
     return problem(401, "Unauthorised")
 
 
+@app.exception_handler(FleetUnavailable)
+async def fleet_unavailable(request: Request, exc: FleetUnavailable):
+    return problem(503, "Rates unavailable", "The rate card could not be loaded; try again shortly")
+
+
 @app.get("/health")
 async def health():
     return {"status": "ok"}
@@ -135,22 +290,24 @@ async def availability(start: datetime, end: datetime, branch: str | None = None
     if start.tzinfo is None or end.tzinfo is None or end <= start:
         return problem(400, "Invalid range", "start/end need timezone and end > start")
     rows = await state["pool"].fetch(
-        """SELECT v.id, v.plate, v.vehicle_class, v.branch, v.daily_rate
+        """SELECT v.id, v.plate, v.vehicle_class, v.branch
            FROM booking.vehicles v
            WHERE ($3::text IS NULL OR v.branch = $3)
              AND ($4::text IS NULL OR v.vehicle_class = $4)
+             AND v.status <> ALL($5::text[])
              AND NOT EXISTS (
                SELECT 1 FROM booking.reservations r
                WHERE r.vehicle_id = v.id AND r.status <> 'CANCELLED'
                  AND tstzrange(r.start_at, r.end_at, '[)') && tstzrange($1, $2, '[)'))
            ORDER BY v.id""",
-        start, end, branch, vehicle_class,
+        start, end, branch, vehicle_class, list(NOT_OFFERED),
     )
+    daily = (await rate_card(fresh=False))["daily"]
     # Serialise directly: FastAPI's generic jsonable_encoder walking every row was
     # the largest per-request CPU cost on this read path (H2 remediation).
     body = {"start": start.isoformat(), "end": end.isoformat(), "count": len(rows),
             "vehicles": [{"id": r["id"], "plate": r["plate"], "vehicle_class": r["vehicle_class"],
-                          "branch": r["branch"], "daily_rate": float(r["daily_rate"])} for r in rows]}
+                          "branch": r["branch"], "daily_rate": float(daily[r["vehicle_class"]])} for r in rows]}
     return Response(json.dumps(body, separators=(",", ":")), media_type="application/json")
 
 
@@ -202,10 +359,14 @@ async def create_reservation(body: ReservationIn, request: Request,
         replay = await _stored(conn, idempotency_key, req_hash)
         if replay is not None:
             return replay
-        vehicle = await conn.fetchrow("SELECT id, daily_rate, branch FROM booking.vehicles WHERE id = $1",
-                                      body.vehicle_id)
+        vehicle = await conn.fetchrow(
+            "SELECT id, vehicle_class, branch, status FROM booking.vehicles WHERE id = $1", body.vehicle_id)
     if vehicle is None:
         return problem(404, "Vehicle not found", f"vehicle_id {body.vehicle_id} does not exist")
+    if vehicle["status"] in NOT_OFFERED:
+        return problem(409, "Vehicle not available", "This vehicle cannot be booked right now",
+                       vehicle_id=body.vehicle_id)
+    amount, quote = _quote(await rate_card(), vehicle, body)
 
     token = await _acquire_lock(body.vehicle_id)
     # If the lock is not obtained in time we still continue: the DB constraint is
@@ -216,21 +377,24 @@ async def create_reservation(body: ReservationIn, request: Request,
             replay = await _stored(conn, idempotency_key, req_hash)  # re-check under lock
             if replay is not None:
                 return replay
-            days = max(1, ceil((body.end - body.start).total_seconds() / 86400))
-            amount = Decimal(vehicle["daily_rate"]) * days
             try:
                 async with conn.transaction():
                     # RLS customer scope (B1-4): the insert must belong to this customer.
                     await conn.execute("SELECT set_config('app.customer_id', $1, true)",
                                        ident.user_id or "")
                     res = await conn.fetchrow(
-                        """INSERT INTO booking.reservations (vehicle_id, customer_id, start_at, end_at, amount)
-                           VALUES ($1, $2, $3, $4, $5) RETURNING id, status, amount""",
-                        body.vehicle_id, body.customer_id, body.start, body.end, amount)
+                        """INSERT INTO booking.reservations (vehicle_id, customer_id, start_at, end_at, amount,
+                                                           return_branch, dropoff_fee_pending)
+                           VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id, status, amount, created_at""",
+                        body.vehicle_id, body.customer_id, body.start, body.end, amount,
+                        quote["return_branch"], quote["dropoff_fee_pending"])
                     resp = {"reservation_id": str(res["id"]), "status": res["status"],
                             "amount": float(res["amount"]), "vehicle_id": body.vehicle_id,
                             "start": body.start.isoformat(), "end": body.end.isoformat(),
-                            "invoice_id": None}
+                            "invoice_id": None, "pickup_branch": quote["pickup_branch"],
+                            "return_branch": quote["return_branch"], "lines": quote["lines"],
+                            "dropoff_fee_pending": quote["dropoff_fee_pending"],
+                            "hold_expires_at": (res["created_at"] + timedelta(minutes=HOLD_MINUTES)).isoformat()}
                     await conn.execute(
                         """INSERT INTO booking.idempotency_keys (key, request_hash, response_status, response_body)
                            VALUES ($1, $2, 201, $3::jsonb)""",
@@ -283,15 +447,132 @@ async def get_reservation(reservation_id: uuid.UUID, request: Request):
             await conn.execute("SELECT set_config('app.customer_id', $1, true)",
                                ident.user_id if ident.is_customer else "")
             row = await conn.fetchrow(
-                """SELECT r.id, r.vehicle_id, r.customer_id, r.start_at, r.end_at, r.status, r.amount,
-                          r.created_at, r.invoice_id, v.branch
-                   FROM booking.reservations r JOIN booking.vehicles v ON v.id = r.vehicle_id
-                   WHERE r.id = $1""", reservation_id)
+                RESERVATION_SELECT + " WHERE r.id = $1", reservation_id)
     # Not found and not allowed look the same (no existence leak).
     if row is None or not can_read(ident, row["customer_id"], row["branch"]):
         return problem(404, "Reservation not found")
+    return _reservation(row)
+
+
+RESERVATION_SELECT = """SELECT r.id, r.vehicle_id, r.customer_id, r.start_at, r.end_at, r.status, r.amount,
+                          r.created_at, r.invoice_id, v.branch, v.vehicle_class, r.return_branch,
+                          r.dropoff_fee_pending, r.cancel_reason, r.cancelled_at
+                   FROM booking.reservations r JOIN booking.vehicles v ON v.id = r.vehicle_id"""
+
+
+def _reservation(row) -> dict:
+    hold = (row["created_at"] + timedelta(minutes=HOLD_MINUTES)) if row["status"] == "PENDING_PAYMENT" else None
     return dict(row) | {"id": str(row["id"]), "amount": float(row["amount"]),
-                        "invoice_id": str(row["invoice_id"]) if row["invoice_id"] else None}
+                        "invoice_id": str(row["invoice_id"]) if row["invoice_id"] else None,
+                        "hold_expires_at": hold}
+
+
+@app.post("/v1/quotes")
+async def quote(body: QuoteIn):
+    """FR-BOOK-003: server-computed price. Public: no customer data involved."""
+    vehicle = await state["pool"].fetchrow(
+        "SELECT id, vehicle_class, branch, status FROM booking.vehicles WHERE id = $1", body.vehicle_id)
+    if vehicle is None:
+        return problem(404, "Vehicle not found", f"vehicle_id {body.vehicle_id} does not exist")
+    if vehicle["status"] in NOT_OFFERED:
+        return problem(409, "Vehicle not available", "This vehicle cannot be booked right now",
+                       vehicle_id=body.vehicle_id)
+    _, q = _quote(await rate_card(), vehicle, body)
+    return {"vehicle_id": body.vehicle_id, "vehicle_class": vehicle["vehicle_class"],
+            "start": body.start.isoformat(), "end": body.end.isoformat()} | q
+
+
+@app.get("/v1/reservations")
+async def my_reservations(request: Request, mine: bool = False):
+    """FR-BOOK-004: the signed-in customer's bookings (newest pickup first)."""
+    ident = identity(request)
+    if not ident.is_customer:
+        return problem(403, "Forbidden")
+    if not mine:
+        return problem(400, "Unsupported query", "Only mine=true is supported")
+    async with state["pool"].acquire() as conn:
+        async with conn.transaction():
+            await conn.execute("SELECT set_config('app.customer_id', $1, true)", ident.user_id)
+            rows = await conn.fetch(RESERVATION_SELECT + " WHERE r.customer_id = $1"
+                                    " ORDER BY r.start_at DESC LIMIT 200", ident.user_id)
+    return {"items": [_reservation(r) for r in rows]}
+
+
+async def _own_open_reservation(conn, ident, reservation_id):
+    """Inside a transaction: lock the customer's reservation; (row, problem)."""
+    await conn.execute("SELECT set_config('app.customer_id', $1, true)", ident.user_id)
+    row = await conn.fetchrow(
+        "SELECT id, vehicle_id, customer_id, status, end_at FROM booking.reservations WHERE id = $1 FOR UPDATE",
+        reservation_id)
+    if row is None or row["customer_id"] != ident.user_id:
+        return None, problem(404, "Reservation not found")
+    if row["status"] not in OPEN_STATUSES:
+        return None, problem(409, "Reservation cannot be changed",
+                             f"A {row['status']} reservation cannot be cancelled or extended",
+                             reservation_status=row["status"])
+    return row, None
+
+
+@app.post("/v1/reservations/{reservation_id}/cancel")
+async def cancel_reservation(reservation_id: uuid.UUID, request: Request):
+    """FR-BOOK-005: cancel unless ACTIVE/COMPLETED/CANCELLED (409). Fee: 0, OPEN (D-28)."""
+    ident = identity(request)
+    if not ident.is_customer:
+        return problem(403, "Forbidden")
+    async with state["pool"].acquire() as conn:
+        async with conn.transaction():
+            row, err = await _own_open_reservation(conn, ident, reservation_id)
+            if err is not None:
+                return err
+            await conn.execute(
+                """UPDATE booking.reservations SET status = 'CANCELLED', cancel_reason = 'CUSTOMER',
+                          cancelled_at = now() WHERE id = $1""", reservation_id)
+            await _audit(conn, ident.user_id, "reservation.cancel", "reservation", str(reservation_id),
+                         {"previous_status": row["status"]})
+    await state["bus"].publish("booking.cancelled",
+                               {"reservation_id": str(reservation_id), "vehicle_id": row["vehicle_id"],
+                                "customer_id": row["customer_id"], "previous_status": row["status"],
+                                "reason": "CUSTOMER"},
+                               message_id=f"booking.cancelled:{reservation_id}")
+    return {"reservation_id": str(reservation_id), "status": "CANCELLED", "cancel_reason": "CUSTOMER",
+            "previous_status": row["status"], "cancellation_fee": 0, "cancellation_fee_status": "OPEN"}
+
+
+@app.post("/v1/reservations/{reservation_id}/extend")
+async def extend_reservation(reservation_id: uuid.UUID, body: ExtendIn, request: Request):
+    """FR-BOOK-006: move end_at later; an overlap is refused by no_double_booking (409).
+    Extension charge: 0, OPEN (D-28)."""
+    ident = identity(request)
+    if not ident.is_customer:
+        return problem(403, "Forbidden")
+    async with state["pool"].acquire() as conn:
+        try:
+            async with conn.transaction():
+                row, err = await _own_open_reservation(conn, ident, reservation_id)
+                if err is not None:
+                    return err
+                if body.new_end <= row["end_at"]:
+                    return problem(422, "new_end must be later than the current end",
+                                   end=row["end_at"].isoformat())
+                await conn.execute("UPDATE booking.reservations SET end_at = $2 WHERE id = $1",
+                                   reservation_id, body.new_end)
+                await _audit(conn, ident.user_id, "reservation.extend", "reservation", str(reservation_id),
+                             {"old_end": row["end_at"].isoformat(), "new_end": body.new_end.isoformat()})
+        except asyncpg.exceptions.ExclusionViolationError:
+            return problem(409, "Vehicle already booked",
+                           "The vehicle has another reservation in the extra time", vehicle_id=row["vehicle_id"])
+    await state["bus"].publish("booking.extended",
+                               {"reservation_id": str(reservation_id), "vehicle_id": row["vehicle_id"],
+                                "customer_id": row["customer_id"], "new_end": body.new_end.isoformat()},
+                               message_id=f"booking.extended:{reservation_id}:{body.new_end.isoformat()}")
+    return {"reservation_id": str(reservation_id), "status": row["status"], "end": body.new_end.isoformat(),
+            "extension_charge": 0, "extension_charge_status": "OPEN"}
+
+
+@app.post("/internal/v1/holds/sweep")
+async def sweep_now():
+    """Run the hold sweeper once (tests and ops). Not routed by the gateway."""
+    return {"expired": len(await sweep_holds())}
 
 
 @app.post("/internal/v1/bench/billing-call")

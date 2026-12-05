@@ -46,12 +46,28 @@ ANY = frozenset(ROLES)                          # any signed-in user
 OWNER_OR_STAFF = frozenset({"customer", "branch_staff", "fleet_admin", "owner_admin"})
 CUSTOMER = frozenset({"customer"})
 DESK = frozenset({"branch_staff"})
+FLEET_ADMIN = frozenset({"fleet_admin"})
+VEHICLE_READERS = frozenset({"branch_staff", "fleet_admin", "owner_admin"})
+VEHICLE_ID = r"[0-9]{1,9}"
 # Per-route options: "cookies" forwards yb_refresh/yb_csrf + X-CSRF-Token;
 # "set_cookies" returns Set-Cookie; "bearer" forwards Authorization (MFA setup token).
 # (method, raw path regex, upstream service, upstream path template, allowed roles, options)
 ROUTES = [
     ("GET", re.compile(r"^/api/v1/vehicles/availability$"), "booking", "/v1/vehicles/availability", PUBLIC, ()),
     ("POST", re.compile(r"^/api/v1/reservations$"), "booking", "/v1/reservations", CUSTOMER, ()),
+    # B2: fleet service (D-25) and the booking lifecycle
+    ("GET", re.compile(r"^/api/v1/rates$"), "fleet", "/v1/rates", PUBLIC, ()),
+    ("GET", re.compile(r"^/api/v1/branches$"), "fleet", "/v1/branches", PUBLIC, ()),
+    ("POST", re.compile(r"^/api/v1/quotes$"), "booking", "/v1/quotes", PUBLIC, ()),
+    ("GET", re.compile(r"^/api/v1/reservations$"), "booking", "/v1/reservations", CUSTOMER, ()),
+    ("POST", re.compile(rf"^/api/v1/reservations/(?P<id>{UUID})/cancel$"), "booking", "/v1/reservations/{id}/cancel",
+     CUSTOMER, ()),
+    ("POST", re.compile(rf"^/api/v1/reservations/(?P<id>{UUID})/extend$"), "booking", "/v1/reservations/{id}/extend",
+     CUSTOMER, ()),
+    ("GET", re.compile(r"^/api/v1/vehicles$"), "fleet", "/v1/vehicles", VEHICLE_READERS, ()),
+    ("POST", re.compile(r"^/api/v1/vehicles$"), "fleet", "/v1/vehicles", FLEET_ADMIN, ()),
+    ("PATCH", re.compile(rf"^/api/v1/vehicles/(?P<id>{VEHICLE_ID})$"), "fleet", "/v1/vehicles/{id}",
+     FLEET_ADMIN, ()),
     ("GET", re.compile(rf"^/api/v1/reservations/(?P<id>{UUID})$"), "booking", "/v1/reservations/{id}",
      OWNER_OR_STAFF, ()),
     ("GET", re.compile(rf"^/api/v1/invoices/(?P<id>{UUID})$"), "billing", "/v1/invoices/{id}", OWNER_OR_STAFF, ()),
@@ -156,7 +172,7 @@ def _finish(resp: Response, trace: dict | None) -> Response:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     state["upstreams"] = {"booking": os.environ["BOOKING_URL"], "billing": os.environ["BILLING_URL"],
-                          "customer": os.environ["CUSTOMER_URL"]}
+                          "customer": os.environ["CUSTOMER_URL"], "fleet": os.environ["FLEET_URL"]}
     state["http"] = httpx.AsyncClient(timeout=httpx.Timeout(10.0, connect=3.0), follow_redirects=False)
     yield
     await state["http"].aclose()
@@ -255,7 +271,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=[SITE_ORIGIN],
     allow_credentials=True,
-    allow_methods=["GET", "POST"],
+    allow_methods=["GET", "POST", "PATCH"],
     allow_headers=["Content-Type", "Idempotency-Key", "Authorization", "X-CSRF-Token", "traceparent",
                    "X-Request-ID"],
     expose_headers=["traceparent", "X-Request-ID", "Idempotent-Replay"],

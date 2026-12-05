@@ -46,6 +46,7 @@ services:
       BILLING_DB_PASSWORD: ${BILLING_DB_PASSWORD}
       NOTIFICATION_DB_PASSWORD: ${NOTIFICATION_DB_PASSWORD}
       CUSTOMER_DB_PASSWORD: ${CUSTOMER_DB_PASSWORD}
+      FLEET_DB_PASSWORD: ${FLEET_DB_PASSWORD}
     depends_on:
       postgres: { condition: service_healthy }
     restart: "no"
@@ -85,8 +86,10 @@ services:
       BOOKING_URL: http://booking:8001
       BILLING_URL: http://billing:8002
       CUSTOMER_URL: http://customer:8005
+      FLEET_URL: http://fleet:8006
       JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
     depends_on:
+      fleet: { condition: service_healthy }
       booking: { condition: service_healthy }
       billing: { condition: service_healthy }
       customer: { condition: service_healthy }
@@ -100,6 +103,21 @@ services:
       PORT: "8001"
       DATABASE_URL: postgresql://booking_svc:${BOOKING_DB_PASSWORD}@postgres:5432/${POSTGRES_DB}
       BILLING_URL: http://billing:8002
+      FLEET_URL: http://fleet:8006
+      BOOKING_HOLD_MINUTES: ${BOOKING_HOLD_MINUTES:-15}
+    depends_on:
+      <<: *appdeps
+      fleet: { condition: service_healthy }
+
+  # B2 (D-25): branches, vehicle classes, rate card. Public reads via the gateway only.
+  fleet:
+    <<: *app
+    command: uvicorn fleet.main:app --host 0.0.0.0 --port 8006 --no-access-log --no-server-header
+    ports: ["127.0.0.1:8006:8006"]
+    environment:
+      <<: *appenv
+      PORT: "8006"
+      DATABASE_URL: postgresql://fleet_svc:${FLEET_DB_PASSWORD}@postgres:5432/${POSTGRES_DB}
 
   billing:
     <<: *app

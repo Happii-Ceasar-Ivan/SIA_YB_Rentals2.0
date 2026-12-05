@@ -2,7 +2,7 @@
 
   docker compose exec -T customer python -m customer.admin create-staff \
       --email desk.qc@ybrental.example --name "Desk QC" --mobile 09171234567 \
-      --role branch_staff --branch "Quezon City"   < password-on-stdin
+      --role branch_staff --branch QC   < password-on-stdin
 
 The password is read from stdin (never from argv, so it does not show in the process
 list) and is never printed. The account must enrol TOTP at its first login.
@@ -50,7 +50,7 @@ def main() -> None:
     c.add_argument("--name", required=True)
     c.add_argument("--mobile", required=True)
     c.add_argument("--role", required=True, choices=STAFF_ROLES)
-    c.add_argument("--branch")
+    c.add_argument("--branch", choices=["QC", "MKT", "NAIA"])   # D-24: branch code
     a = p.parse_args()
     if (a.role == "branch_staff") != bool(a.branch):
         sys.exit("admin: --branch is required for branch_staff and only for branch_staff")

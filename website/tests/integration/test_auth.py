@@ -206,7 +206,7 @@ def test_password_reset_flow():
 
 # ---- staff TOTP (FR-AUTH-003, B1-3) ----------------------------------------------------------------
 def test_staff_must_enrol_mfa_before_getting_a_session():
-    acct = create_staff("branch_staff", "Quezon City")
+    acct = create_staff("branch_staff", "QC")
     r = login(acct["email"], acct["password"])
     assert r.status_code == 200 and r.json()["mfa_setup_required"] is True
     assert "access_token" not in r.json() and not r.headers.get_list("set-cookie")
@@ -223,7 +223,7 @@ def test_staff_login_without_or_with_bad_totp_is_refused():
     good = login(s["email"], s["password"], totp=next_code(s["secret"]))
     assert good.status_code == 200
     claims = jwt.decode(good.json()["access_token"], options={"verify_signature": False})
-    assert claims["role"] == "branch_staff" and claims["branch"] == "Quezon City"
+    assert claims["role"] == "branch_staff" and claims["branch"] == "QC"
 
 
 def test_totp_code_cannot_be_replayed():

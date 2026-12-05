@@ -8,7 +8,8 @@ from helpers import ENV, POC, psql
 
 SCHEMAS = ("booking", "billing", "notification")
 ROLE_ENV = {"booking_svc": "BOOKING_DB_PASSWORD", "billing_svc": "BILLING_DB_PASSWORD",
-            "notification_svc": "NOTIFICATION_DB_PASSWORD", "customer_svc": "CUSTOMER_DB_PASSWORD"}
+            "notification_svc": "NOTIFICATION_DB_PASSWORD", "customer_svc": "CUSTOMER_DB_PASSWORD",
+            "fleet_svc": "FLEET_DB_PASSWORD"}
 
 
 def as_role(role: str, sql: str) -> subprocess.CompletedProcess:
@@ -43,13 +44,20 @@ def test_service_roles_are_not_privileged():
     out = psql("""SELECT string_agg(rolname || ':' || rolsuper || rolcreaterole || rolcreatedb || rolbypassrls, ',' ORDER BY rolname)
                   FROM pg_roles WHERE rolname LIKE '%\\_svc'""")
     assert out == ("billing_svc:falsefalsefalsefalse,booking_svc:falsefalsefalsefalse,"
-                   "customer_svc:falsefalsefalsefalse,notification_svc:falsefalsefalsefalse")   # B1 adds customer_svc
+                   "customer_svc:falsefalsefalsefalse,fleet_svc:falsefalsefalsefalse,"
+                   "notification_svc:falsefalsefalsefalse")   # B1 adds customer_svc, B2 fleet_svc
 
 
 @pytest.mark.parametrize("role,other", [("booking_svc", "billing.invoices"),
                                         ("booking_svc", "notification.deliveries"),
                                         ("billing_svc", "booking.reservations"),
-                                        ("notification_svc", "billing.payments")])
+                                        ("notification_svc", "billing.payments"),
+                                        ("fleet_svc", "booking.reservations"),
+                                        ("fleet_svc", "customer.users"),
+                                        ("booking_svc", "fleet.rate_card"),
+                                        ("customer_svc", "fleet.branches"),
+                                        ("fleet_svc", "booking.vehicles"),
+                                        ("booking_svc", "fleet.vehicles")])
 def test_service_cannot_read_other_schemas(role, other):
     denied(role, f"SELECT count(*) FROM {other}")
 
@@ -65,6 +73,10 @@ def test_service_cannot_read_other_schemas(role, other):
     ("billing_svc", "DELETE FROM billing.payments WHERE false"),
     ("billing_svc", "ALTER TABLE billing.payments DROP CONSTRAINT payments_gateway_ref_key"),
     ("notification_svc", "DELETE FROM notification.failures WHERE false"),
+    ("fleet_svc", "UPDATE fleet.rate_card SET daily_rate = 1 WHERE false"),      # B2: read-only card
+    ("fleet_svc", "INSERT INTO fleet.dropoff_fees VALUES ('MKT', 'QC', 0)"),
+    ("fleet_svc", "DELETE FROM fleet.branches WHERE false"),
+    ("fleet_svc", "UPDATE fleet.audit_log SET action = 'x' WHERE false"),
 ])
 def test_service_cannot_delete_truncate_or_change_schema(role, sql):
     r = as_role(role, sql)
@@ -144,3 +156,22 @@ def test_invoices_customer_scope_policy():
     n = ok("billing_svc", "BEGIN; SET LOCAL app.customer_id = 'nobody-xyz'; "
                           "SELECT count(*) FROM billing.invoices; COMMIT;").splitlines()
     assert "0" in n, n
+
+
+def test_fleet_schema_rls_forced_on_every_table():
+    rows = psql("""SELECT c.relname || ':' || c.relrowsecurity || ':' || c.relforcerowsecurity
+                   FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                   WHERE c.relkind = 'r' AND n.nspname = 'fleet' ORDER BY 1""").splitlines()
+    assert len(rows) == 7, rows   # + fleet.vehicles (D-26)
+    assert all(r.endswith(":true:true") for r in rows), rows
+
+
+def test_b2_integrity_constraints():
+    """Branch codes and vehicle status are enforced by the database, not only the API."""
+    names = psql("""SELECT string_agg(DISTINCT conname, ',' ORDER BY conname) FROM pg_constraint
+                    WHERE conname IN ('vehicles_branch_code','vehicles_status_check','reservations_return_branch_code',
+                                      'users_branch_code','invoices_branch_code','no_double_booking')""")
+    assert names == ("invoices_branch_code,no_double_booking,reservations_return_branch_code,"
+                     "users_branch_code,vehicles_branch_code,vehicles_status_check")
+    denied_ = as_role("booking_svc", "UPDATE booking.vehicles SET branch = 'Makati' WHERE id = 1")
+    assert denied_.returncode != 0 and "vehicles_branch_code" in denied_.stderr

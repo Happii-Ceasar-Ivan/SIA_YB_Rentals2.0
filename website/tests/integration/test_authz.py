@@ -149,10 +149,12 @@ def test_staff_cannot_use_customer_only_routes():
 def test_admin_paths_that_do_not_exist_are_404_even_with_a_token(two):
     a, _, _, _ = two
     for path in ("/api/v1/admin", "/api/v1/admin/users", "/admin", "/api/v1/users",
-                 "/api/v1/licences", "/api/v1/reservations"):
+                 "/api/v1/licences"):
         assert httpx.get(GW + path, headers=a["headers"]).status_code == 404, path
+    # B2: GET /api/v1/reservations exists now, but only as ?mine=true.
+    assert httpx.get(GW + "/api/v1/reservations", headers=a["headers"]).status_code == 400
 
 
 def test_branches_match_the_srs():
     assert set(psql("SELECT DISTINCT branch FROM booking.vehicles").splitlines()) == {
-        "Quezon City", "Makati", "NAIA Terminal 3"}
+        "QC", "MKT", "NAIA"}   # D-24: branch codes (names are display only, fleet.branches)
