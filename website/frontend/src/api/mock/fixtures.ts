@@ -22,12 +22,15 @@ export const BRANCHES: Branch[] = [
     id: "br-qc",
     code: "QC",
     name: "Quezon City",
-    address: "G/F Sample Plaza, Timog Avenue, Diliman",
+    // Real campus location (user, 2026-12-05): PUP Quezon City, inside the SIKHAY
+    // Compound / National Government Center area. Pin from OpenStreetMap relation
+    // 12367247 (https://www.openstreetmap.org/relation/12367247).
+    address: "Don Fabian Street, Barangay Commonwealth, 1121",
     district: "Quezon City",
     hours: "Daily 7:00 to 21:00",
     phone: "+63 2 5555 0101",
-    lat: 14.6345,
-    lng: 121.0361,
+    lat: 14.6998,
+    lng: 121.082,
   },
   {
     id: "br-mkt",

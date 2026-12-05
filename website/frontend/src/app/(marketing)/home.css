@@ -295,6 +295,9 @@
 a.hm-plate:hover {
   transform: translateY(-2px);
 }
+a.hm-plate:active {
+  transform: translateY(0);
+}
 .hm-plate-wait {
   min-height: 7.5rem;
   background: transparent;
@@ -323,7 +326,9 @@ a.hm-plate:hover {
   padding: var(--s-5) 0 var(--s-5);
   background: var(--asphalt);
   border-top: 1px solid var(--seam);
-  overflow: hidden;
+  /* clip, not hidden: the cars start off to the left (GSAP) and must be cut at the
+     strip edge without making the strip a scroll container. */
+  overflow: clip;
 }
 .hm-lane {
   display: grid;
@@ -378,7 +383,14 @@ a.hm-plate:hover {
 .hm-tarmac::before {
   content: "";
   flex: 1;
-  border-top: 3px dashed var(--sodium-amber);
+  height: 3px;
+  /* dashes drawn as a gradient so GSAP can shift them via --lane-shift */
+  background: repeating-linear-gradient(
+    90deg,
+    var(--sodium-amber) 0 9px,
+    transparent 9px 15px
+  );
+  background-position-x: var(--lane-shift, 0);
   opacity: 0.85;
 }
 
@@ -460,38 +472,6 @@ a.hm-plate:hover {
   }
   .hm-lane figcaption {
     margin: 0;
-  }
-}
-
-/* ---------- motion (CSS only; off for reduced motion) ---------- */
-@keyframes hm-enter {
-  /* Slide only, no fade: content is visible from the first paint (LCP). */
-  from {
-    transform: translateY(12px);
-  }
-  to {
-    transform: none;
-  }
-}
-@keyframes hm-drive {
-  from {
-    transform: translateX(-60vw);
-  }
-  to {
-    transform: none;
-  }
-}
-@media (prefers-reduced-motion: no-preference) {
-  .hm-enter {
-    animation: hm-enter 600ms var(--ease-out) both;
-    animation-delay: calc(var(--n, 0) * 70ms);
-  }
-  @supports (animation-timeline: view()) {
-    .hm-lane figure {
-      animation: hm-drive linear both;
-      animation-timeline: view();
-      animation-range: entry 0% entry 100%;
-    }
   }
 }
 
