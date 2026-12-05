@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { gsap, ScrollTrigger, useMotion } from "@/components/motion/motion";
 import { Car } from "@/components/site/Car";
 import { LitNumeral } from "@/components/site/LitNumeral";
 import { LoadProblem } from "@/components/site/LoadProblem";
@@ -126,6 +127,51 @@ function Placeholder() {
 export function FleetList() {
   const rates = useRateCard();
   const lit = useLit(rates.status === "ready");
+  const body = useRef<HTMLDivElement>(null);
+  const ready = rates.status === "ready";
+
+  // Each class block rises in as it scrolls into view, its car rolling in from
+  // the left; the price panel only rides along, so the lit numerals stay the
+  // focus. Blocks already on the first screen move only (no fade), so nothing
+  // waits on opacity for LCP.
+  useMotion(body, () => {
+    const blocks = gsap.utils.toArray<HTMLElement>(
+      body.current?.querySelectorAll("article.fleet-class") ?? [],
+    );
+    if (!ready || !blocks.length) return;
+    const fold = window.innerHeight * 0.88;
+    blocks.forEach((b) => {
+      const below = b.getBoundingClientRect().top > fold;
+      gsap.set(b, below ? { y: 36, opacity: 0 } : { y: 24 });
+    });
+    ScrollTrigger.batch(blocks, {
+      start: "top 88%",
+      once: true,
+      onEnter: (batch) => {
+        gsap.to(batch, {
+          y: 0,
+          opacity: 1,
+          duration: 0.7,
+          ease: "power2.out",
+          stagger: 0.12,
+          clearProps: "transform,opacity",
+        });
+        batch.forEach((b, i) =>
+          gsap.fromTo(
+            b.querySelector(".car"),
+            { x: -120 },
+            {
+              x: 0,
+              duration: 0.9,
+              ease: "power3.out",
+              delay: 0.15 + i * 0.12,
+              clearProps: "transform",
+            },
+          ),
+        );
+      },
+    });
+  }, [ready]);
 
   if (rates.status === "error") {
     return (
@@ -141,7 +187,11 @@ export function FleetList() {
   }
 
   return (
-    <div className="fleet-body" aria-busy={rates.status === "loading"}>
+    <div
+      ref={body}
+      className="fleet-body"
+      aria-busy={rates.status === "loading"}
+    >
       {rates.status === "ready" ? (
         rates.data.classes.map((c) => (
           <ClassBlock key={c.vehicle_class} item={c} lit={lit} />

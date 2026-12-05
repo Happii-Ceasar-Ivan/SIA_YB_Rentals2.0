@@ -16,7 +16,7 @@ export function PolicyHead({
       <h1>{title}</h1>
       <p>{lead}</p>
       {updated && (
-        <p className="policy-meta">
+        <p className="updated-plate">
           Last updated <time dateTime={updated.iso}>{updated.text}</time>
         </p>
       )}

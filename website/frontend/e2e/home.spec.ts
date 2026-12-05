@@ -53,3 +53,46 @@ test("no horizontal scroll at 390px wide", async ({ page }) => {
   );
   expect(overflow).toBeLessThanOrEqual(0);
 });
+
+test("road-strip cars drive in from the left when the strip scrolls into view", async ({
+  browser,
+}) => {
+  const ctx = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+    reducedMotion: "no-preference",
+  });
+  const page = await ctx.newPage();
+  await page.goto("/");
+  const car = page.locator(".hm-lane figure").first();
+  const x = () =>
+    car.evaluate((el) => new DOMMatrix(getComputedStyle(el).transform).m41);
+  // Strip below the fold: the first car waits off to the left (GSAP start state).
+  await expect.poll(x).toBeLessThan(-100);
+  await car.scrollIntoViewIfNeeded();
+  await page.evaluate(() => window.scrollBy(0, 300));
+  await expect.poll(x).toBe(0);
+  // All three arrive and stay visible and in place.
+  for (const fig of await page.locator(".hm-lane figure").all()) {
+    await expect(fig).toBeVisible();
+  }
+  await ctx.close();
+});
+
+test("reduced motion: road-strip cars stand still", async ({ browser }) => {
+  const ctx = await browser.newContext({ reducedMotion: "reduce" });
+  const page = await ctx.newPage();
+  await page.goto("/");
+  const x = await page
+    .locator(".hm-lane figure")
+    .first()
+    .evaluate((el) => new DOMMatrix(getComputedStyle(el).transform).m41);
+  expect(x).toBe(0);
+  await page.locator(".hm-strip").scrollIntoViewIfNeeded();
+  await page.waitForTimeout(300);
+  const after = await page
+    .locator(".hm-lane figure")
+    .first()
+    .evaluate((el) => getComputedStyle(el).transform);
+  expect(after).toBe("none");
+  await ctx.close();
+});

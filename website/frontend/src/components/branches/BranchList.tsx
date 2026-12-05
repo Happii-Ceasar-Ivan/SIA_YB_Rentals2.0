@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { gsap, useMotion } from "@/components/motion/motion";
 import { LoadProblem } from "@/components/site/LoadProblem";
 import { BRANCHES_ERROR, useBranches } from "@/components/site/data";
 import { branchLabel } from "@/components/site/branch-labels";
@@ -110,6 +111,30 @@ function Placeholder() {
 
 export function BranchList() {
   const branches = useBranches();
+  const body = useRef<HTMLDivElement>(null);
+  const ready = branches.status === "ready";
+
+  // Each green plate swings in like a hanging road sign as its branch scrolls
+  // into view. Transform only; the maps are not touched.
+  useMotion(body, () => {
+    if (!ready) return;
+    gsap.utils
+      .toArray<HTMLElement>(
+        body.current?.querySelectorAll("article.branch") ?? [],
+      )
+      .forEach((branch) => {
+        gsap.from(branch.querySelector(".branch-plate"), {
+          rotateX: -75,
+          rotate: -3,
+          transformOrigin: "50% 0%",
+          transformPerspective: 700,
+          duration: 0.8,
+          ease: "back.out(1.4)",
+          clearProps: "transform",
+          scrollTrigger: { trigger: branch, start: "top 85%", once: true },
+        });
+      });
+  }, [ready]);
 
   if (branches.status === "error") {
     return (
@@ -122,7 +147,11 @@ export function BranchList() {
   }
 
   return (
-    <div className="branches-body" aria-busy={branches.status === "loading"}>
+    <div
+      ref={body}
+      className="branches-body"
+      aria-busy={branches.status === "loading"}
+    >
       {branches.status === "ready" ? (
         branches.data.map((b) => <BranchBlock key={b.id} branch={b} />)
       ) : (
