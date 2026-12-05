@@ -492,6 +492,33 @@ async def licence_status(user_id: uuid.UUID, request: Request):
     return {"verified": expiry is not None, "expiry": expiry.isoformat() if expiry else None}
 
 
+@app.get("/internal/v1/users/{user_id}/contact")
+async def user_contact(user_id: uuid.UUID, request: Request):
+    """B5 notifications: where to send a customer's email. Service-internal only (not routed by the
+    gateway; any identity headers -> 403). Returns the address and first name, nothing else."""
+    if not identity(request).internal:
+        return problem(403, "Forbidden")
+    row = await state["pool"].fetchrow(
+        """SELECT u.email, p.full_name FROM customer.users u LEFT JOIN customer.profiles p ON p.user_id = u.id
+           WHERE u.id = $1 AND u.status = 'ACTIVE'""", user_id)
+    if row is None:
+        return problem(404, "Not found")
+    return {"email": row["email"], "name": row["full_name"]}
+
+
+@app.get("/internal/v1/staff-contacts")
+async def staff_contacts(request: Request, role: str = "fleet_admin"):
+    """B5 (FR-NOTIF-002): email addresses of the active fleet admins. Only that role can be asked for."""
+    if not identity(request).internal:
+        return problem(403, "Forbidden")
+    if role != "fleet_admin":
+        return problem(422, "role must be fleet_admin")
+    rows = await state["pool"].fetch(
+        "SELECT id, email FROM customer.users WHERE role = 'fleet_admin' AND status = 'ACTIVE' "
+        "ORDER BY created_at DESC LIMIT 50")      # a safety cap: a runaway list must not turn one event into thousands of mails
+    return {"items": [{"user_id": str(r["id"]), "email": r["email"]} for r in rows]}
+
+
 @app.get("/v1/licences/{licence_id}")
 async def get_licence(licence_id: uuid.UUID, request: Request):
     """Licences are not tied to a branch: any branch_staff (desk agent) may review one."""

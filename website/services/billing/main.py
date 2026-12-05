@@ -27,7 +27,7 @@ import logging
 import os
 import uuid
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from math import ceil
 from typing import Literal
@@ -675,7 +675,8 @@ async def payment_webhook(request: Request):
                 await enqueue(conn, "billing", "billing.payment.confirmed",
                               {"invoice_id": str(evt.invoice_id), "reservation_id": str(inv["reservation_id"]),
                                "customer_id": inv["customer_id"], "amount": float(evt.amount),
-                               "kind": inv["kind"], "provider": evt.provider, "gatewayRef": evt.gatewayRef},
+                               "kind": inv["kind"], "provider": evt.provider, "gatewayRef": evt.gatewayRef,
+                               "paid_at": datetime.now(timezone.utc).isoformat()},
                               message_id=f"billing.payment.confirmed:{evt.gatewayRef}")
                 result = {"accepted": True, "duplicate": False, "gatewayRef": evt.gatewayRef,
                           "invoice_status": "PAID"}
@@ -724,7 +725,9 @@ async def _refund_webhook(evt: RefundWebhookIn):
             await enqueue(conn, "billing", "billing.refund.completed",
                           {"refund_id": str(ref["id"]), "invoice_id": str(inv["id"]),
                            "reservation_id": str(inv["reservation_id"]), "customer_id": inv["customer_id"],
-                           "amount": float(ref["amount"]), "reason": ref["reason"]},
+                           "amount": float(ref["amount"]), "reason": ref["reason"],
+                           "refunded_at": datetime.now(timezone.utc).isoformat(),
+                           "payment_gateway_ref": ref["payment_gateway_ref"]},
                           message_id=f"billing.refund.completed:{ref['id']}")
     state["relay"].kick()
     return {"accepted": True, "duplicate": False, "refund_id": str(ref["id"]), "invoice_status": status}

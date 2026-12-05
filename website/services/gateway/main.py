@@ -50,6 +50,8 @@ DESK_OR_OWNER = frozenset({"branch_staff", "owner_admin"})
 CUSTOMER_OR_DESK = frozenset({"customer", "branch_staff"})
 FLEET_ADMIN = frozenset({"fleet_admin"})
 OWNER_ADMIN = frozenset({"owner_admin"})
+IT_ADMIN = frozenset({"it_admin"})
+OWNER_OR_FLEET = frozenset({"owner_admin", "fleet_admin"})
 VEHICLE_READERS = frozenset({"branch_staff", "fleet_admin", "owner_admin"})
 VEHICLE_ID = r"[0-9]{1,9}"
 BRANCH_ID = r"QC|MKT|NAIA"
@@ -97,6 +99,15 @@ ROUTES = [
      DESK_OR_OWNER, ()),
     ("GET", re.compile(rf"^/api/v1/branches/(?P<id>{BRANCH_ID})/today$"), "rental", "/v1/branches/{id}/today",
      DESK_OR_OWNER, ()),
+    # B5: dead-letter queues (it_admin only) and reports (owner_admin; fleet status also fleet_admin)
+    ("GET", re.compile(r"^/api/v1/admin/dlq$"), "notification", "/v1/admin/dlq", IT_ADMIN, ()),
+    ("GET", re.compile(r"^/api/v1/admin/dlq/(?P<queue>[a-z.]{1,40})/messages$"), "notification",
+     "/v1/admin/dlq/{queue}/messages", IT_ADMIN, ()),
+    ("POST", re.compile(r"^/api/v1/admin/dlq/(?P<queue>[a-z.]{1,40})/replay$"), "notification",
+     "/v1/admin/dlq/{queue}/replay", IT_ADMIN, ()),
+    ("GET", re.compile(r"^/api/v1/reports/dashboard$"), "reporting", "/v1/reports/dashboard", OWNER_ADMIN, ()),
+    ("GET", re.compile(r"^/api/v1/reports/fleet-status$"), "reporting", "/v1/reports/fleet-status", OWNER_OR_FLEET, ()),
+    ("GET", re.compile(r"^/api/v1/reports/export\.csv$"), "reporting", "/v1/reports/export.csv", OWNER_ADMIN, ()),
     # B1: customer service
     ("POST", re.compile(r"^/api/v1/auth/signup$"), "customer", "/v1/auth/signup", PUBLIC, ()),
     ("POST", re.compile(r"^/api/v1/auth/login$"), "customer", "/v1/auth/login", PUBLIC, ("set_cookies",)),
@@ -120,7 +131,7 @@ ROUTES = [
 ]
 SESSION_COOKIES = ("yb_refresh", "yb_csrf")
 FORWARD_HEADERS = {"content-type", "accept", "idempotency-key", "x-signature", "x-timestamp"}
-RETURN_HEADERS = {"content-type", "idempotent-replay", "location", "retry-after"}
+RETURN_HEADERS = {"content-type", "idempotent-replay", "location", "retry-after", "content-disposition"}
 TRACEPARENT_RE = re.compile(r"^00-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$")
 REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 MAX_BODY = int(os.environ.get("GATEWAY_MAX_BODY_BYTES", "65536"))
@@ -197,7 +208,8 @@ def _finish(resp: Response, trace: dict | None) -> Response:
 async def lifespan(app: FastAPI):
     state["upstreams"] = {"booking": os.environ["BOOKING_URL"], "billing": os.environ["BILLING_URL"],
                           "customer": os.environ["CUSTOMER_URL"], "fleet": os.environ["FLEET_URL"],
-                          "rental": os.environ["RENTAL_URL"]}
+                          "rental": os.environ["RENTAL_URL"], "notification": os.environ["NOTIFICATION_URL"],
+                          "reporting": os.environ["REPORTING_URL"]}
     state["http"] = httpx.AsyncClient(timeout=httpx.Timeout(10.0, connect=3.0), follow_redirects=False)
     yield
     await state["http"].aclose()

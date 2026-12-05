@@ -161,7 +161,16 @@ async def _block_if_due(conn, row):
     """FR-MAINT-001 / BR3. Call inside the transaction that holds the vehicle row lock.
     A DUE vehicle that is AVAILABLE or RESERVED goes to MAINTENANCE; the due event is sent once
     per service interval. Returns the (possibly updated) row."""
-    if pms_status(_since_pms(row)) != "DUE" or row["status"] not in ("AVAILABLE", "RESERVED"):
+    state_now = pms_status(_since_pms(row))
+    if state_now == "WARNING":
+        # B5 (FR-NOTIF-002): one warning per service interval (the message id repeats until the PMS counter resets).
+        await enqueue(conn, "fleet", "fleet.maintenance.warning",
+                      {"vehicle_id": row["id"], "plate": row["plate"], "branch": row["branch"],
+                       "odometer_km": row["odometer_km"], "odometer_at_last_pms": row["odometer_at_last_pms"],
+                       "since_pms_km": _since_pms(row)},
+                      message_id=f"fleet.maintenance.warning:{row['id']}:{row['odometer_at_last_pms']}")
+        return row
+    if state_now != "DUE" or row["status"] not in ("AVAILABLE", "RESERVED"):
         return row
     new = await conn.fetchrow(
         f"""UPDATE fleet.vehicles SET status = 'MAINTENANCE', version = version + 1, updated_at = now()

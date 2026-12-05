@@ -1,4 +1,4 @@
-"""Hourly jobs: overdue detection and the PMS sweep (FR-RENT-003, FR-MAINT-001, NFR-REL-002).
+"""Hourly jobs: overdue detection, the PMS sweep and the pickup reminder (FR-RENT-003, FR-MAINT-001, FR-NOTIF-001, NFR-REL-002).
 
 Exactly-once per hour: `rental.job_runs` has PRIMARY KEY (job, run_hour). `catch_up(now)` works out
 every hour boundary from the last recorded run up to `now` and runs each missing hour once,
@@ -19,7 +19,7 @@ from shared.outbox import enqueue
 
 log = logging.getLogger("jobs")
 MAX_CATCH_UP_HOURS = 24 * 7      # a longer outage still runs one week of hours, newest last
-JOBS = ("overdue", "pms")
+JOBS = ("overdue", "pms", "reminder")
 
 
 def floor_hour(t: datetime) -> datetime:
@@ -83,6 +83,38 @@ async def run_pms_hour(pool, hour: datetime, fleet_sweep) -> bool:
     return bool(fresh)
 
 
+async def mark_reminders(conn, hour: datetime) -> int:
+    """B5 (FR-NOTIF-001): READY rentals that start within the next 24 h get one reminder event. The
+    reminder_sent_at stamp and the outbox row commit together, so a rental is reminded once."""
+    rows = await conn.fetch(
+        """UPDATE rental.rentals SET reminder_sent_at = $1
+           WHERE status = 'READY' AND reminder_sent_at IS NULL AND start_at > $1 AND start_at <= $1 + interval '24 hours'
+             AND start_at > now()
+           RETURNING id, reservation_id, vehicle_id, customer_id, plate, vehicle_class, pickup_branch, start_at""", hour)
+    for r in rows:
+        await enqueue(conn, "rental", "rental.pickup.reminder",
+                      {"rental_id": str(r["id"]), "reservation_id": str(r["reservation_id"]),
+                       "vehicle_id": r["vehicle_id"], "customer_id": r["customer_id"], "plate": r["plate"],
+                       "vehicle_class": r["vehicle_class"], "pickup_branch": r["pickup_branch"],
+                       "start_at": r["start_at"].isoformat()},
+                      message_id=f"rental.pickup.reminder:{r['id']}")
+    return len(rows)
+
+
+async def run_reminder_hour(pool, hour: datetime) -> bool:
+    """Same shape as run_overdue_hour: advisory lock per (job, hour), work and job_runs row in one transaction."""
+    async with pool.acquire() as conn:
+        async with conn.transaction():
+            await conn.execute("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+                               f"rental.job:reminder:{hour.isoformat()}")
+            if await conn.fetchval("SELECT 1 FROM rental.job_runs WHERE job = 'reminder' AND run_hour = $1", hour):
+                return False
+            n = await mark_reminders(conn, hour)
+            await conn.execute("INSERT INTO rental.job_runs (job, run_hour, result) VALUES ('reminder', $1, $2::jsonb)",
+                               hour, json.dumps({"reminded": n}))
+            return True
+
+
 async def missing_hours(pool, job: str, now: datetime) -> list[datetime]:
     now_h = floor_hour(now)
     last = await pool.fetchval("SELECT max(run_hour) FROM rental.job_runs WHERE job = $1 AND run_hour <= $2",
@@ -102,8 +134,12 @@ async def catch_up(pool, now: datetime, fleet_sweep, jobs=JOBS) -> dict:
     for job in jobs:
         ran = 0
         for hour in await missing_hours(pool, job, now):
-            ok = await (run_overdue_hour(pool, hour) if job == "overdue"
-                        else run_pms_hour(pool, hour, fleet_sweep))
+            if job == "overdue":
+                ok = await run_overdue_hour(pool, hour)
+            elif job == "reminder":
+                ok = await run_reminder_hour(pool, hour)
+            else:
+                ok = await run_pms_hour(pool, hour, fleet_sweep)
             ran += 1 if ok else 0
         done[job] = ran
     return done

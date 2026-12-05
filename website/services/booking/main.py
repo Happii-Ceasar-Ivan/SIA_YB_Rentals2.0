@@ -26,7 +26,7 @@ import random
 import time
 import uuid
 from contextlib import asynccontextmanager
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from math import ceil
 from typing import Literal
@@ -216,7 +216,8 @@ async def _on_payment_confirmed(message) -> None:
                                    "pickup_branch": full["branch"], "return_branch": full["return_branch"],
                                    "vehicle_class": full["vehicle_class"], "plate": full["plate"],
                                    "invoice_id": str(full["invoice_id"]) if full["invoice_id"] else None,
-                                   "dropoff_fee_pending": full["dropoff_fee_pending"]},
+                                   "dropoff_fee_pending": full["dropoff_fee_pending"],
+                                   "confirmed_at": datetime.now(timezone.utc).isoformat()},
                                   message_id=f"booking.confirmed:{row['id']}")
         if row is None:
             status = await state["pool"].fetchval(
@@ -275,6 +276,11 @@ async def on_rental_event(payload: dict, routing_key: str) -> None:
             if await conn.execute(sql, rid) == "UPDATE 1":
                 await _audit(conn, "system", action, "reservation", str(rid),
                              {"rental_id": payload.get("rental_id")})
+            if routing_key == "rental.returned" and payload.get("return_invoice_id"):
+                # B5: so the customer can find the second invoice (set once; a redelivery changes nothing)
+                await conn.execute("UPDATE booking.reservations SET return_invoice_id = $2 "
+                                   "WHERE id = $1 AND return_invoice_id IS NULL",
+                                   rid, uuid.UUID(payload["return_invoice_id"]))
 
 
 @asynccontextmanager
@@ -440,7 +446,8 @@ async def create_reservation(body: ReservationIn, request: Request,
                            VALUES ($1, $2, 201, $3::jsonb)""",
                         idempotency_key, req_hash, json.dumps(resp))
                     # D-07: same transaction as the reservation (invoice_id is still null here).
-                    await enqueue(conn, "booking", "booking.created", resp,
+                    await enqueue(conn, "booking", "booking.created",
+                                  {**resp, "created_at": res["created_at"].isoformat()},
                                   message_id=f"booking.created:{resp['reservation_id']}")
             except asyncpg.exceptions.ExclusionViolationError:
                 return problem(409, "Vehicle already booked",
@@ -502,7 +509,7 @@ async def get_reservation(reservation_id: uuid.UUID, request: Request):
 
 RESERVATION_SELECT = """SELECT r.id, r.vehicle_id, r.customer_id, r.start_at, r.end_at, r.status, r.amount,
                           r.created_at, r.invoice_id, v.branch, v.vehicle_class, r.return_branch,
-                          r.dropoff_fee_pending, r.cancel_reason, r.cancelled_at
+                          r.dropoff_fee_pending, r.cancel_reason, r.cancelled_at, r.return_invoice_id
                    FROM booking.reservations r JOIN booking.vehicles v ON v.id = r.vehicle_id"""
 
 
@@ -510,6 +517,7 @@ def _reservation(row) -> dict:
     hold = (row["created_at"] + timedelta(minutes=HOLD_MINUTES)) if row["status"] == "PENDING_PAYMENT" else None
     return dict(row) | {"id": str(row["id"]), "amount": float(row["amount"]),
                         "invoice_id": str(row["invoice_id"]) if row["invoice_id"] else None,
+                        "return_invoice_id": str(row["return_invoice_id"]) if row["return_invoice_id"] else None,
                         "hold_expires_at": hold}
 
 
@@ -601,7 +609,8 @@ async def cancel_reservation(reservation_id: uuid.UUID, request: Request):
                           cancelled_at = now() WHERE id = $1""", reservation_id, reason)
             details = {"previous_status": row["status"]}
             event = {"reservation_id": str(reservation_id), "vehicle_id": row["vehicle_id"],
-                     "customer_id": row["customer_id"], "previous_status": row["status"], "reason": reason}
+                     "customer_id": row["customer_id"], "previous_status": row["status"], "reason": reason,
+                     "cancelled_at": datetime.now(timezone.utc).isoformat()}
             if desk:
                 details["on_behalf_of"] = row["customer_id"]
                 event["cancelled_by"] = ident.user_id

@@ -10,7 +10,7 @@ import httpx
 from helpers import POC, RABBIT, RABBIT_AUTH
 
 QUEUES = ["rental.booking.q", "booking.rental.q", "fleet.rental.q", "booking.fleet.q", "booking.payment.q",
-          "billing.booking.q", "notification.q"]
+          "billing.booking.q", "notification.q", "reporting.q"]   # B5: + reporting.q
 
 
 def consumers(name: str) -> int:

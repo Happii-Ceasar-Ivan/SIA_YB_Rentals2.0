@@ -122,3 +122,16 @@ def rabbit_publish(routing_key: str, payload: dict, message_id: str) -> None:
         "routing_key": routing_key, "payload": json.dumps(payload), "payload_encoding": "string"})
     r.raise_for_status()
     assert r.json()["routed"], "message was not routed to any queue"
+
+
+def free_sim_base(hour: int = 10) -> datetime:
+    """A far-future instant for the simulated-clock job tests (NFR-REL-002 pattern) with no rental.job_runs row
+    within 8 days either side. Why: `jobs/run?now=` only runs hours that have no row yet; every earlier simulated
+    run left up to a week of rows, so a random base could land on hours that were already done (B5 found two
+    flaky tests this way: 'overdue 0 != 4' and 'overdue count 0 == 1')."""
+    for _ in range(40):
+        base = datetime(2036, 3, 1, hour, tzinfo=timezone.utc) + timedelta(days=random.randint(0, 5000))
+        lo, hi = base - timedelta(days=8), base + timedelta(days=9)
+        if psql(f"SELECT count(*) FROM rental.job_runs WHERE run_hour BETWEEN '{lo.isoformat()}' AND '{hi.isoformat()}'") == "0":
+            return base
+    raise RuntimeError("no free simulated-clock window found in 40 tries")

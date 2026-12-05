@@ -7,7 +7,7 @@ public.schema_migrations with its SHA-256; a changed, already-applied file stops
 Afterwards the service roles get LOGIN + their password from the environment.
 
 Env: MIGRATE_DATABASE_URL (admin DSN), BOOKING_DB_PASSWORD, BILLING_DB_PASSWORD,
-NOTIFICATION_DB_PASSWORD, CUSTOMER_DB_PASSWORD, FLEET_DB_PASSWORD, RENTAL_DB_PASSWORD. Values are never printed.
+NOTIFICATION_DB_PASSWORD, CUSTOMER_DB_PASSWORD, FLEET_DB_PASSWORD, RENTAL_DB_PASSWORD, REPORTING_DB_PASSWORD. Values are never printed.
 """
 import asyncio
 import hashlib
@@ -19,14 +19,15 @@ from pathlib import Path
 import asyncpg
 
 MIGRATIONS = Path(__file__).resolve().parent / "migrations"
-ORDER = ["_cluster", "customer", "fleet", "booking", "billing", "notification", "rental"]
+ORDER = ["_cluster", "customer", "fleet", "booking", "billing", "notification", "rental", "reporting"]
 FILE_RE = re.compile(r"^\d{3}_[a-z0-9_]+\.sql$")
 ROLE_PASSWORDS = {"booking_svc": "BOOKING_DB_PASSWORD",
                   "billing_svc": "BILLING_DB_PASSWORD",
                   "notification_svc": "NOTIFICATION_DB_PASSWORD",
                   "customer_svc": "CUSTOMER_DB_PASSWORD",
                   "fleet_svc": "FLEET_DB_PASSWORD",
-                  "rental_svc": "RENTAL_DB_PASSWORD"}
+                  "rental_svc": "RENTAL_DB_PASSWORD",
+                  "reporting_svc": "REPORTING_DB_PASSWORD"}
 LOCK_ID = 802_101  # pg advisory lock: one migrator at a time
 
 

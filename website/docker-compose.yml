@@ -48,6 +48,7 @@ services:
       CUSTOMER_DB_PASSWORD: ${CUSTOMER_DB_PASSWORD}
       FLEET_DB_PASSWORD: ${FLEET_DB_PASSWORD}
       RENTAL_DB_PASSWORD: ${RENTAL_DB_PASSWORD}
+      REPORTING_DB_PASSWORD: ${REPORTING_DB_PASSWORD}
     depends_on:
       postgres: { condition: service_healthy }
     restart: "no"
@@ -89,9 +90,13 @@ services:
       CUSTOMER_URL: http://customer:8005
       FLEET_URL: http://fleet:8006
       RENTAL_URL: http://rental:8007
+      NOTIFICATION_URL: http://notification:8004
+      REPORTING_URL: http://reporting:8008
       JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
     depends_on:
       rental: { condition: service_healthy }
+      notification: { condition: service_healthy }
+      reporting: { condition: service_healthy }
       fleet: { condition: service_healthy }
       booking: { condition: service_healthy }
       billing: { condition: service_healthy }
@@ -203,6 +208,29 @@ services:
       <<: *appenv
       PORT: "8004"
       DATABASE_URL: postgresql://notification_svc:${NOTIFICATION_DB_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      CUSTOMER_URL: http://customer:8005
+      SITE_ORIGIN: ${SITE_ORIGIN}
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+      MAIL_FROM: no-reply@ybrental.example
+    depends_on:
+      <<: *appdeps
+      customer: { condition: service_healthy }
+      mailpit: { condition: service_started }
+
+  # B5-3: reporting read model, filled only from events (FR-RPT-001/002).
+  reporting:
+    <<: *app
+    command: uvicorn reporting.main:app --host 0.0.0.0 --port 8008 --no-access-log --no-server-header
+    ports: ["127.0.0.1:8008:8008"]
+    environment:
+      <<: *appenv
+      PORT: "8008"
+      DATABASE_URL: postgresql://reporting_svc:${REPORTING_DB_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      FLEET_URL: http://fleet:8006
+    depends_on:
+      <<: *appdeps
+      fleet: { condition: service_healthy }
 
   customer:
     <<: *app

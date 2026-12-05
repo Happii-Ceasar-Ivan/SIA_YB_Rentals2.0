@@ -14,7 +14,7 @@ import httpx
 import pytest
 
 from auth_helpers import GW, customer, flush_rate_limits, staff
-from helpers import POC, GATEWAY, new_key, psql
+from helpers import POC, GATEWAY, free_sim_base, new_key, psql
 
 RENTAL = "http://127.0.0.1:8007"
 FLEET = "http://127.0.0.1:8006"
@@ -32,11 +32,15 @@ def _clean_limits():
 _cache: dict = {}
 
 
+TOKEN_MAX_AGE_S = 600      # access tokens live 15 min; the full run is 28 min and B5 modules reuse these accounts
+
+
 def cached(name, make):
-    if name not in _cache:
+    hit = _cache.get(name)
+    if hit is None or time.monotonic() - hit[0] > TOKEN_MAX_AGE_S:
         flush_rate_limits()
-        _cache[name] = make()
-    return _cache[name]
+        _cache[name] = (time.monotonic(), make())
+    return _cache[name][1]
 
 
 def owner():
@@ -602,7 +606,9 @@ def test_today_board_is_branch_scoped():
 
 # ---- FR-RENT-003 / NFR-REL-002: overdue scheduler ----------------------------------------------
 def run_jobs(now: datetime) -> dict:
-    r = httpx.post(f"{RENTAL}/internal/v1/jobs/run", params={"now": now.isoformat()}, timeout=120)
+    # B5 added a third job (reminder); these B4 tests are about overdue and pms only.
+    r = httpx.post(f"{RENTAL}/internal/v1/jobs/run", params={"now": now.isoformat(), "only": "overdue,pms"},
+                   timeout=120)
     assert r.status_code == 200, r.text
     return r.json()
 
@@ -616,7 +622,7 @@ def test_scheduler_stopped_for_hours_catches_up_exactly_once():
     """Simulated clock: the scheduler is 'down' for 4 hours; the next run does each missed hour once."""
     w = make_ready()
     assert release(w).status_code == 200
-    base = datetime(2036, 3, 1, 10, tzinfo=timezone.utc) + timedelta(days=int(uuid.uuid4().int % 2000))
+    base = free_sim_base()
     psql(f"UPDATE rental.rentals SET end_at = '{(base + timedelta(minutes=30)).isoformat()}' WHERE id = '{w['rental_id']}'")
     run_jobs(base)                                    # the scheduler was alive at `base`
     assert psql(f"SELECT status FROM rental.rentals WHERE id = '{w['rental_id']}'") == "RELEASED"

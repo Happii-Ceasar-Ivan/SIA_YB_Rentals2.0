@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "YB Rental public API",
-    "version": "1.0.0-b4",
+    "version": "1.0.0-b5",
     "description": "Public API behind the gateway at /api/v1. Errors are application/problem+json. Roles: customer, branch_staff, fleet_admin, owner_admin, it_admin. Branch values are short codes `QC`, `MKT`, `NAIA` everywhere (D-24, B2 contract change: B1 used branch names). Gateway-level responses on every route: 413 body over 64 KiB, 502/504 upstream; protected routes also 401 and 403. Optional request headers `traceparent` and `X-Request-ID` are echoed back. Responses carry `Cache-Control: no-store`."
   },
   "servers": [
@@ -25,6 +25,14 @@
     },
     {
       "name": "Fleet"
+    },
+    {
+      "name": "Admin",
+      "description": "B5: dead-letter queues (it_admin)."
+    },
+    {
+      "name": "Reporting",
+      "description": "B5: dashboard and CSV export (owner_admin)."
     }
   ],
   "paths": {
@@ -5217,6 +5225,767 @@
           }
         }
       }
+    },
+    "/api/v1/admin/dlq": {
+      "get": {
+        "operationId": "listDeadLetterQueues",
+        "summary": "Dead-letter queue depths",
+        "x-roles": [
+          "it_admin"
+        ],
+        "description": "FR-NOTIF-003. Depth of each dead-letter queue (0 if its service has not created it yet).",
+        "tags": [
+          "Admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Queues.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "queue": {
+                            "type": "string"
+                          },
+                          "depth": {
+                            "type": "integer"
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "example": {
+                  "items": [
+                    {
+                      "queue": "notification.dlq",
+                      "depth": 0
+                    },
+                    {
+                      "queue": "rental.booking.q.dlq",
+                      "depth": 2
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid access token.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Unauthorised",
+                  "status": 401,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Role not allowed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Forbidden",
+                  "status": 403,
+                  "detail": ""
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/dlq/{queue}/messages": {
+      "get": {
+        "operationId": "listDeadLetters",
+        "summary": "Look at dead letters",
+        "x-roles": [
+          "it_admin"
+        ],
+        "description": "Peeks at the messages (they stay in the queue). Fields that look personal are replaced by `[removed]`. Every call is written to the audit log.",
+        "tags": [
+          "Admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "queue",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "notification.dlq",
+                "rental.booking.q.dlq",
+                "booking.rental.q.dlq",
+                "fleet.rental.q.dlq",
+                "reporting.q.dlq"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            },
+            "description": "offset + limit is at most 500."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "queue": {
+                      "type": "string"
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "message_id": {
+                            "type": "string"
+                          },
+                          "queue": {
+                            "type": "string"
+                          },
+                          "error": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "original_routing_key": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "retries": {
+                            "type": "integer"
+                          },
+                          "body": {}
+                        }
+                      }
+                    },
+                    "next_offset": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    }
+                  }
+                },
+                "example": {
+                  "queue": "rental.booking.q.dlq",
+                  "items": [
+                    {
+                      "message_id": "booking.confirmed:6c0e...",
+                      "queue": "rental.booking.q.dlq",
+                      "error": "KeyError: 'start'",
+                      "original_routing_key": "booking.confirmed",
+                      "retries": 3,
+                      "body": {
+                        "reservation_id": "6c0e..."
+                      }
+                    }
+                  ],
+                  "next_offset": null
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid access token.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Unauthorised",
+                  "status": 401,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Role not allowed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Forbidden",
+                  "status": 403,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a known dead-letter queue.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Not found",
+                  "status": 404,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "offset + limit above 500.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "offset + limit must be at most 500",
+                  "status": 422,
+                  "detail": ""
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/dlq/{queue}/replay": {
+      "post": {
+        "operationId": "replayDeadLetter",
+        "summary": "Replay one dead letter",
+        "x-roles": [
+          "it_admin"
+        ],
+        "description": "Moves the message back to the queue it came from (retry counter reset). Audited. The consumers deduplicate, so the effect happens once even if the replay is repeated.",
+        "tags": [
+          "Admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "queue",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "notification.dlq",
+                "rental.booking.q.dlq",
+                "booking.rental.q.dlq",
+                "fleet.rental.q.dlq",
+                "reporting.q.dlq"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "message_id"
+                ],
+                "properties": {
+                  "message_id": {
+                    "type": "string"
+                  }
+                }
+              },
+              "example": {
+                "message_id": "booking.confirmed:6c0e..."
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Replayed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "replayed": {
+                      "type": "boolean"
+                    },
+                    "message_id": {
+                      "type": "string"
+                    },
+                    "queue": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "example": {
+                  "replayed": true,
+                  "message_id": "booking.confirmed:6c0e...",
+                  "queue": "rental.booking.q"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid access token.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Unauthorised",
+                  "status": 401,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Role not allowed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Forbidden",
+                  "status": 403,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown queue or message.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Message not found in this queue",
+                  "status": 404,
+                  "detail": ""
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/reports/dashboard": {
+      "get": {
+        "operationId": "reportDashboard",
+        "summary": "Executive dashboard",
+        "x-roles": [
+          "owner_admin"
+        ],
+        "description": "FR-RPT-001. Built from events only. Revenue = payments (RESERVATION + RETURN) in the period minus the refunds, in the period, of payments that counted (a late, duplicate or wrong-amount payment is refunded at once and is not revenue). Utilisation = rented hours / (vehicles x elapsed hours) per branch and class, vehicles grouped by current branch/class, maintenance time not subtracted. `band`: BELOW_TARGET under 55, ON_TARGET 55..80, ABOVE_TARGET over 80, NO_DATA. Overdue and outstanding return charges are the situation right now.",
+        "tags": [
+          "Reporting"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "description": "First day, Asia/Manila."
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "description": "Last day, inclusive. At most 366 days from `from`."
+          },
+          {
+            "name": "branch",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "QC",
+                "MKT",
+                "NAIA"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Figures.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                },
+                "example": {
+                  "period": {
+                    "from": "2026-12-01",
+                    "to": "2026-12-31",
+                    "timezone": "Asia/Manila"
+                  },
+                  "branch": null,
+                  "bookings": {
+                    "created": 42,
+                    "confirmed": 38,
+                    "cancelled": 3,
+                    "expired": 1
+                  },
+                  "revenue": {
+                    "paid": 152300.0,
+                    "refunded": 4200.0,
+                    "net": 148100.0,
+                    "reservation": 150800.0,
+                    "return": 1500.0,
+                    "currency": "PHP"
+                  },
+                  "utilisation": [
+                    {
+                      "branch": "QC",
+                      "vehicle_class": "ECONOMY_SEDAN",
+                      "vehicles": 4,
+                      "rented_hours": 1210.5,
+                      "available_hours": 2976.0,
+                      "utilisation_pct": 40.7,
+                      "band": "BELOW_TARGET"
+                    }
+                  ],
+                  "overdue": {
+                    "count": 1
+                  },
+                  "fleet_status": [
+                    {
+                      "branch": "QC",
+                      "status": "AVAILABLE",
+                      "count": 3
+                    }
+                  ],
+                  "outstanding_return_charges": {
+                    "count": 1,
+                    "amount": 750.0
+                  },
+                  "target_band_pct": [
+                    55.0,
+                    80.0
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid access token.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Unauthorised",
+                  "status": 401,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Role not allowed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Forbidden",
+                  "status": 403,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Bad period.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Invalid period",
+                  "status": 422,
+                  "detail": "the range is limited to 366 days"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/reports/fleet-status": {
+      "get": {
+        "operationId": "reportFleetStatus",
+        "summary": "Fleet status counts",
+        "x-roles": [
+          "owner_admin",
+          "fleet_admin"
+        ],
+        "description": "Vehicles per branch, class and status, from the reporting read model.",
+        "tags": [
+          "Reporting"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Counts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "branch": "QC",
+                      "vehicle_class": "ECONOMY_SEDAN",
+                      "status": "AVAILABLE",
+                      "count": 3
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid access token.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Unauthorised",
+                  "status": 401,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Role not allowed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Forbidden",
+                  "status": 403,
+                  "detail": ""
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/reports/export.csv": {
+      "get": {
+        "operationId": "reportExportCsv",
+        "summary": "CSV export",
+        "x-roles": [
+          "owner_admin"
+        ],
+        "description": "FR-RPT-002. `type=bookings` (reservation id, status, class, branches, times) or `type=payments` (payments and refunds; refunds are negative). No customer id, name, contact or licence. Text cells that start with = + - @ get a leading apostrophe. Each export is written to the audit log. At most 100,000 rows.",
+        "tags": [
+          "Reporting"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "type",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "bookings",
+                "payments"
+              ]
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "description": "First day, Asia/Manila."
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "description": "Last day, inclusive. At most 366 days from `from`."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "CSV file (`Content-Disposition: attachment`).",
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid access token.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Unauthorised",
+                  "status": 401,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Role not allowed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Forbidden",
+                  "status": 403,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Bad period or too many rows.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Too many rows",
+                  "status": 422,
+                  "detail": "Choose a shorter date range"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -5586,6 +6355,14 @@
             ],
             "format": "date-time",
             "description": "Set only while PENDING_PAYMENT."
+          },
+          "return_invoice_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "B5. The second invoice (penalty / drop-off extra) after the car came back. Read it with GET /invoices/{id}, pay it with POST /invoices/{id}/checkout."
           }
         },
         "required": [

@@ -9,7 +9,8 @@ from helpers import ENV, POC, psql
 SCHEMAS = ("booking", "billing", "notification")
 ROLE_ENV = {"booking_svc": "BOOKING_DB_PASSWORD", "billing_svc": "BILLING_DB_PASSWORD",
             "notification_svc": "NOTIFICATION_DB_PASSWORD", "customer_svc": "CUSTOMER_DB_PASSWORD",
-            "fleet_svc": "FLEET_DB_PASSWORD", "rental_svc": "RENTAL_DB_PASSWORD"}
+            "fleet_svc": "FLEET_DB_PASSWORD", "rental_svc": "RENTAL_DB_PASSWORD",
+            "reporting_svc": "REPORTING_DB_PASSWORD"}
 
 
 def as_role(role: str, sql: str) -> subprocess.CompletedProcess:
@@ -36,7 +37,7 @@ def test_rls_enabled_and_forced_on_every_table():
                    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
                    WHERE c.relkind = 'r' AND n.nspname IN ('booking','billing','notification')
                    ORDER BY 1""").splitlines()
-    assert len(rows) == 15, rows   # booking 5, billing 6 (B3: + invoice_lines, refunds), notification 4
+    assert len(rows) == 16, rows   # booking 5, billing 6 (B3: + invoice_lines, refunds), notification 5 (B5: + emails)
     assert all(r.endswith(":true:true") for r in rows), rows
 
 
@@ -45,7 +46,8 @@ def test_service_roles_are_not_privileged():
                   FROM pg_roles WHERE rolname LIKE '%\\_svc'""")
     assert out == ("billing_svc:falsefalsefalsefalse,booking_svc:falsefalsefalsefalse,"
                    "customer_svc:falsefalsefalsefalse,fleet_svc:falsefalsefalsefalse,"
-                   "notification_svc:falsefalsefalsefalse,rental_svc:falsefalsefalsefalse")   # B1 customer_svc, B2 fleet_svc, B4 rental_svc
+                   "notification_svc:falsefalsefalsefalse,rental_svc:falsefalsefalsefalse,"
+                   "reporting_svc:falsefalsefalsefalse")   # B1 customer_svc, B2 fleet_svc, B4 rental_svc, B5 reporting_svc
 
 
 @pytest.mark.parametrize("role,other", [("booking_svc", "billing.invoices"),
@@ -194,3 +196,31 @@ def test_rental_schema_rls_forced_and_least_privilege():
                 "SELECT count(*) FROM billing.invoices"):
         r = as_role("rental_svc", sql + ";")
         assert r.returncode != 0 and "permission denied" in r.stderr, (sql, r.stderr)
+
+
+def test_reporting_schema_rls_forced_and_least_privilege():
+    """B5: the read model has forced RLS everywhere, its audit log is append-only, and the service role reaches
+    no other service's schema (it is filled from events only)."""
+    rows = psql("""SELECT c.relname || ':' || c.relrowsecurity || ':' || c.relforcerowsecurity
+                   FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                   WHERE c.relkind = 'r' AND n.nspname = 'reporting' ORDER BY 1""").splitlines()
+    assert len(rows) == 8, rows      # B5: 7 + voided_invoices (review fix)
+    assert all(r.endswith(":true:true") for r in rows), rows
+    for sql in ("UPDATE reporting.audit_log SET actor = 'x' WHERE false",
+                "DELETE FROM reporting.audit_log WHERE false",
+                "SELECT count(*) FROM booking.reservations",
+                "SELECT count(*) FROM billing.payments",
+                "SELECT count(*) FROM rental.rentals",
+                "SELECT count(*) FROM fleet.vehicles",
+                "SELECT count(*) FROM customer.licences",
+                "SELECT count(*) FROM notification.emails"):
+        r = as_role("reporting_svc", sql + ";")
+        assert r.returncode != 0 and "permission denied" in r.stderr, (sql, r.stderr)
+    assert as_role("reporting_svc", "SELECT count(*) FROM reporting.payments;").returncode == 0
+    # notification: the email log is its own; nobody else can read or write it
+    assert as_role("notification_svc", "SELECT count(*) FROM notification.emails;").returncode == 0
+    for role in ("booking_svc", "billing_svc", "rental_svc"):
+        r = as_role(role, "SELECT count(*) FROM notification.emails;")
+        assert r.returncode != 0 and "permission denied" in r.stderr, role
+    r = as_role("notification_svc", "DELETE FROM notification.emails WHERE false;")
+    assert r.returncode != 0 and "permission denied" in r.stderr

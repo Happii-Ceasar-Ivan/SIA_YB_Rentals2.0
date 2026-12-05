@@ -37,6 +37,7 @@ def _gateway_routes():
             text = ast.literal_eval(arg)
         text = text.removeprefix("^").removesuffix("$")
         text = re.sub(r"\(\?P<(\w+)>\{(?:UUID|VEHICLE_ID|BRANCH_ID)\}\)", r"{\1}", text)
+        text = text.replace("(?P<queue>[a-z.]{1,40})", "{queue}").replace("\\.", ".")   # B5: DLQ names, export.csv
         assert "(" not in text, f"unconverted regex: {text}"
         out.add((method, text))
     return out
@@ -53,7 +54,7 @@ def _ops(doc):
 def test_valid_json_and_version():
     doc = _contract()
     assert doc["openapi"] == "3.1.0"
-    assert doc["info"]["version"] == "1.0.0-b4"
+    assert doc["info"]["version"] == "1.0.0-b5"
     assert doc["servers"] == [{"url": "/"}]
     assert {"bearerAuth", "refreshCookie", "csrfHeader"} <= set(doc["components"]["securitySchemes"])
 

@@ -572,7 +572,8 @@ async def return_rental(rental_id: uuid.UUID, body: ReturnIn, request: Request,
                                "return_branch": body.return_branch, "odometer_km": body.odometer_km,
                                "returned_at": returned_at.isoformat(), "hours_late": bill["hours_late"],
                                "damage_severity": body.damage.severity if body.damage else None,
-                               "return_invoice_id": bill["invoice_id"]},
+                               "return_invoice_id": bill["invoice_id"],
+                               "return_invoice_amount": bill["amount"], "return_invoice_status": bill["status"]},
                               message_id=f"rental.returned:{rental_id}")
         except asyncpg.exceptions.UniqueViolationError:
             replay = await _stored(pool, key, req_hash)
@@ -586,8 +587,9 @@ async def return_rental(rental_id: uuid.UUID, body: ReturnIn, request: Request,
 # ---- test driver (compose sets RENTAL_TEST_DRIVER=1 on the local test stack only) --------
 if TEST_DRIVER:
     @app.post("/internal/v1/jobs/run")
-    async def run_jobs(now: datetime):
-        """NFR-REL-002 tests: run the hourly jobs as if the clock read `now`."""
+    async def run_jobs(now: datetime, only: str = ""):
+        """NFR-REL-002 tests: run the hourly jobs as if the clock read `now`. `only` = comma list of job names."""
         if now.tzinfo is None:
             return problem(422, "now needs a timezone")
-        return await jobs.catch_up(state["pool"], now, _fleet_sweep)
+        names = tuple(j for j in only.split(",") if j in jobs.JOBS) or jobs.JOBS
+        return await jobs.catch_up(state["pool"], now, _fleet_sweep, names)
