@@ -128,6 +128,11 @@ services:
       PORT: "8002"
       DATABASE_URL: postgresql://billing_svc:${BILLING_DB_PASSWORD}@postgres:5432/${POSTGRES_DB}
       WEBHOOK_SECRET: ${WEBHOOK_SECRET}
+      FLEET_URL: http://fleet:8006
+      MOCK_GATEWAY_URL: http://mock-gateway:8003
+    depends_on:
+      <<: *appdeps
+      fleet: { condition: service_healthy }
 
   mock-gateway:
     <<: *app
@@ -137,6 +142,11 @@ services:
       PORT: "8003"
       BILLING_WEBHOOK_URL: http://billing:8002/v1/webhooks/payments
       WEBHOOK_SECRET: ${WEBHOOK_SECRET}
+      # B3: the TEST checkout page is opened by the browser (local demo, D-05/D-10).
+      MOCK_GATEWAY_PUBLIC_URL: ${MOCK_GATEWAY_PUBLIC_URL:-http://localhost:8003}
+      SITE_ORIGIN: ${SITE_ORIGIN}
+      # /simulate/pay signs any payload: on for the local test stack only (set 0 on any shared demo).
+      MOCK_GATEWAY_TEST_DRIVER: ${MOCK_GATEWAY_TEST_DRIVER:-1}
     depends_on:
       billing: { condition: service_healthy }
 

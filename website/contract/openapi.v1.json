@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "YB Rental public API",
-    "version": "1.0.0-b2",
+    "version": "1.0.0-b3",
     "description": "Public API behind the gateway at /api/v1. Errors are application/problem+json. Roles: customer, branch_staff, fleet_admin, owner_admin, it_admin. Branch values are short codes `QC`, `MKT`, `NAIA` everywhere (D-24, B2 contract change: B1 used branch names). Gateway-level responses on every route: 413 body over 64 KiB, 502/504 upstream; protected routes also 401 and 403. Optional request headers `traceparent` and `X-Request-ID` are echoed back. Responses carry `Cache-Control: no-store`."
   },
   "servers": [
@@ -728,7 +728,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The invoice and its payments.",
+            "description": "The invoice with its lines, payments and refunds.",
             "content": {
               "application/json": {
                 "schema": {
@@ -737,17 +737,32 @@
                 "example": {
                   "invoice_id": "7a1d9e22-4c5b-4f8a-8e31-0b9c7d6e5f40",
                   "reservation_id": "3f2b8c1e-5a47-4d0e-9b6a-1c2d3e4f5a6b",
-                  "amount": 3000.0,
-                  "status": "PAID",
-                  "paid_at": "2026-12-04T09:20:00+08:00",
-                  "payments": [
+                  "currency": "PHP",
+                  "amount": 4500.0,
+                  "status": "PENDING",
+                  "paid_at": null,
+                  "voided_at": null,
+                  "void_reason": null,
+                  "lines": [
                     {
-                      "gateway_ref": "GW-20261204-0001",
-                      "amount": 3000.0,
-                      "provider": "GCASH",
-                      "received_at": "2026-12-04T09:20:00+08:00"
+                      "id": 101,
+                      "code": "RENTAL",
+                      "quantity": 3,
+                      "unit_amount": 1500.0,
+                      "amount": 4500.0
+                    },
+                    {
+                      "id": 102,
+                      "code": "DROPOFF",
+                      "quantity": 1,
+                      "unit_amount": null,
+                      "amount": null,
+                      "from": "QC",
+                      "to": "MKT"
                     }
-                  ]
+                  ],
+                  "payments": [],
+                  "refunds": []
                 }
               }
             }
@@ -845,12 +860,22 @@
         "x-roles": [
           "public"
         ],
-        "description": "Called by the payment provider, never by the website; the frontend must not call this. No bearer token; protection is the `X-Signature` header = hex(HMAC-SHA256(raw body, shared secret)), checked in constant time before the body is parsed. `gatewayRef` is unique, so duplicates have no second effect. Only `status: SUCCESS` changes state; any other status is acknowledged and ignored.",
+        "description": "Called by the payment provider, never by the website; the frontend must not call this. No bearer token. Protection (D-32): `X-Timestamp` = Unix seconds and `X-Signature` = hex(HMAC-SHA256(shared secret, X-Timestamp + \".\" + raw body)), compared in constant time before the body is parsed; then the timestamp must be within ±300 s of the server clock. Bad signature or stale timestamp: 401. `gatewayRef` is unique, so duplicates have no second effect. Only `status: SUCCESS` (payment) or `REFUNDED` (refund) changes state; any other status is acknowledged and ignored.",
         "tags": [
           "Billing"
         ],
         "security": [],
         "parameters": [
+          {
+            "name": "X-Timestamp",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]{1,12}$"
+            },
+            "example": "1796400000"
+          },
           {
             "name": "X-Signature",
             "in": "header",
@@ -858,7 +883,7 @@
             "schema": {
               "type": "string"
             },
-            "example": "<hex HMAC-SHA256 of body>"
+            "example": "<hex HMAC-SHA256 of '<X-Timestamp>.' + body>"
           }
         ],
         "requestBody": {
@@ -911,7 +936,7 @@
             }
           },
           "401": {
-            "description": "Missing or wrong X-Signature.",
+            "description": "Bad or missing signature, or X-Timestamp outside the ±5 min window.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3713,6 +3738,371 @@
           }
         }
       }
+    },
+    "/api/v1/invoices/{id}/checkout": {
+      "post": {
+        "operationId": "startCheckout",
+        "summary": "Start paying an invoice (mock gateway checkout)",
+        "x-roles": [
+          "customer"
+        ],
+        "description": "The signed-in customer's own PENDING invoice only. The amount comes from billing's database; nothing is sent in the body. Navigate the browser to `checkout_url`.",
+        "tags": [
+          "Billing"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Checkout started.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckoutOut"
+                },
+                "example": {
+                  "checkout_url": "http://localhost:8003/checkout/eyJhbXQiOi4uLn0.3f9c...",
+                  "expires_at": "2026-12-05T10:15:00+00:00",
+                  "invoice_id": "7a1d9e22-4c5b-4f8a-8e31-0b9c7d6e5f40",
+                  "amount": 4500.0,
+                  "currency": "PHP"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found or not your invoice.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Invoice not found",
+                  "status": 404
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Invoice is PAID, VOID or REFUNDED.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Invoice cannot be paid",
+                  "status": 409,
+                  "detail": "The invoice is PAID",
+                  "invoice_status": "PAID"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, malformed or expired bearer token. Header `WWW-Authenticate: Bearer`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Unauthorised",
+                  "status": 401
+                }
+              }
+            },
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string",
+                  "example": "Bearer"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but the role is not allowed for this route.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Forbidden",
+                  "status": 403
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Upstream service unavailable (generic, no details).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Upstream unavailable",
+                  "status": 502
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Upstream timeout.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Upstream timeout",
+                  "status": 504
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/invoices/{id}/waivers": {
+      "post": {
+        "operationId": "waiveFee",
+        "summary": "Waive one fee line (owner_admin)",
+        "x-roles": [
+          "owner_admin"
+        ],
+        "description": "FR-PAY-005. Adds a negative WAIVER line equal to the fee line's amount, recomputes the total and writes an audit row (actor, reason, amounts). B3: only on a PENDING invoice. The rental line cannot be waived.",
+        "tags": [
+          "Billing"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WaiverIn"
+              },
+              "example": {
+                "line_id": 140,
+                "reason": "Typhoon signal no. 2, roads closed"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The updated invoice (staff view).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Invoice"
+                },
+                "example": {
+                  "invoice_id": "7a1d9e22-4c5b-4f8a-8e31-0b9c7d6e5f40",
+                  "reservation_id": "3f2b8c1e-5a47-4d0e-9b6a-1c2d3e4f5a6b",
+                  "currency": "PHP",
+                  "amount": 4500.0,
+                  "status": "PENDING",
+                  "paid_at": null,
+                  "voided_at": null,
+                  "void_reason": null,
+                  "lines": [
+                    {
+                      "id": 101,
+                      "code": "RENTAL",
+                      "quantity": 3,
+                      "unit_amount": 1500.0,
+                      "amount": 4500.0
+                    },
+                    {
+                      "id": 102,
+                      "code": "DROPOFF",
+                      "quantity": 1,
+                      "unit_amount": null,
+                      "amount": null,
+                      "from": "QC",
+                      "to": "MKT"
+                    },
+                    {
+                      "id": 140,
+                      "code": "PENALTY",
+                      "quantity": 3,
+                      "unit_amount": 150.0,
+                      "amount": 450.0,
+                      "hours_late": 2.5
+                    },
+                    {
+                      "id": 141,
+                      "code": "WAIVER",
+                      "quantity": 1,
+                      "unit_amount": null,
+                      "amount": -450.0,
+                      "waives_line_id": 140,
+                      "reason": "Typhoon signal no. 2, roads closed"
+                    }
+                  ],
+                  "payments": [],
+                  "refunds": []
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Invoice or line not found.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Line not found",
+                  "status": 404
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Invoice not PENDING, or the line was already waived.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Line already waived",
+                  "status": 409,
+                  "line_id": 140
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Not a fee line, a line without an amount, or a reason under 5 characters.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Line cannot be waived",
+                  "status": 422,
+                  "detail": "Only fee lines (PENALTY, DROPOFF) can be waived"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, malformed or expired bearer token. Header `WWW-Authenticate: Bearer`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Unauthorised",
+                  "status": 401
+                }
+              }
+            },
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string",
+                  "example": "Bearer"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but the role is not allowed for this route.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Forbidden",
+                  "status": 403
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Upstream service unavailable (generic, no details).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Upstream unavailable",
+                  "status": 502
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Upstream timeout.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Upstream timeout",
+                  "status": 504
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -4113,11 +4503,18 @@
             "format": "uuid"
           },
           "amount": {
-            "type": "number"
+            "type": "number",
+            "description": "Total due = sum of the charged lines (computed by billing)."
           },
           "status": {
             "type": "string",
-            "description": "PENDING or PAID."
+            "enum": [
+              "PENDING",
+              "PAID",
+              "VOID",
+              "REFUNDED"
+            ],
+            "description": "PENDING unpaid; PAID; VOID = booking cancelled or hold expired before payment; REFUNDED = every payment refunded (D-31)."
           },
           "paid_at": {
             "type": [
@@ -4131,6 +4528,40 @@
             "items": {
               "$ref": "#/components/schemas/Payment"
             }
+          },
+          "currency": {
+            "type": "string",
+            "const": "PHP"
+          },
+          "voided_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "void_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "CANCELLED",
+              "HOLD_EXPIRED",
+              null
+            ]
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InvoiceLine"
+            }
+          },
+          "refunds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Refund"
+            }
           }
         },
         "required": [
@@ -4139,7 +4570,12 @@
           "amount",
           "status",
           "paid_at",
-          "payments"
+          "payments",
+          "currency",
+          "voided_at",
+          "void_reason",
+          "lines",
+          "refunds"
         ]
       },
       "PaymentWebhookIn": {
@@ -4166,6 +4602,15 @@
           "status": {
             "type": "string",
             "example": "SUCCESS"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "payment",
+              "refund"
+            ],
+            "default": "payment",
+            "description": "`refund` bodies carry refund_id, refundRef, gatewayRef, invoice_id, amount, status REFUNDED (provider only)."
           }
         },
         "required": [
@@ -4195,6 +4640,13 @@
             "type": "string"
           },
           "invoice_status": {
+            "type": "string"
+          },
+          "refund": {
+            "type": "string",
+            "description": "PENDING when the payment is being refunded: invoice VOID/REFUNDED, a second payment for a PAID invoice, or a wrong amount (D-31)"
+          },
+          "refund_id": {
             "type": "string"
           }
         },
@@ -5239,6 +5691,175 @@
           }
         },
         "description": "At least one field. Retire = status RETIRED; move = branch."
+      },
+      "InvoiceLine": {
+        "type": "object",
+        "description": "Server-computed line (B3-1). Lines are append-only; a waiver is a negative WAIVER line.",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "RENTAL",
+              "DROPOFF",
+              "PENALTY",
+              "WAIVER"
+            ]
+          },
+          "quantity": {
+            "type": "integer",
+            "description": "RENTAL: days; PENALTY: hours late, rounded up"
+          },
+          "unit_amount": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "amount": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "null = not set yet (BR8 drop-off, D-27): not charged"
+          },
+          "from": {
+            "type": "string",
+            "enum": [
+              "QC",
+              "MKT",
+              "NAIA"
+            ]
+          },
+          "to": {
+            "type": "string",
+            "enum": [
+              "QC",
+              "MKT",
+              "NAIA"
+            ]
+          },
+          "hours_late": {
+            "type": "number"
+          },
+          "waives_line_id": {
+            "type": "integer",
+            "description": "WAIVER only: the fee line it cancels"
+          },
+          "reason": {
+            "type": "string",
+            "description": "WAIVER only, staff view only (never shown to the customer)"
+          }
+        },
+        "required": [
+          "id",
+          "code",
+          "quantity",
+          "unit_amount",
+          "amount"
+        ]
+      },
+      "Refund": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "amount": {
+            "type": "number"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "CANCELLED",
+              "HOLD_EXPIRED",
+              "INVOICE_VOID",
+              "DUPLICATE_PAYMENT",
+              "AMOUNT_MISMATCH"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "REFUNDED"
+            ]
+          },
+          "requested_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "completed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "amount",
+          "reason",
+          "status",
+          "requested_at",
+          "completed_at"
+        ]
+      },
+      "CheckoutOut": {
+        "type": "object",
+        "properties": {
+          "checkout_url": {
+            "type": "string",
+            "format": "uri",
+            "description": "Open in the browser (full-page navigation). TEST mock gateway page (D-05). After paying or cancelling, the page redirects (303) to `<SITE_ORIGIN>/booking/payment-return?invoice=<id>&reservation=<id>&status=success|failed|cancelled`. `status=success` means the gateway accepted the payment; show the booking as CONFIRMED only after GET /reservations/{id} says so."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "invoice_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "amount": {
+            "type": "number"
+          },
+          "currency": {
+            "type": "string",
+            "const": "PHP"
+          }
+        },
+        "required": [
+          "checkout_url",
+          "expires_at",
+          "invoice_id",
+          "amount",
+          "currency"
+        ]
+      },
+      "WaiverIn": {
+        "type": "object",
+        "additionalProperties": true,
+        "description": "Waives one whole fee line (PENALTY or DROPOFF with an amount). No amount is sent: the waived amount is the line's own amount. Extra fields such as `amount` are ignored.",
+        "properties": {
+          "line_id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 5,
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "line_id",
+          "reason"
+        ]
       }
     }
   }

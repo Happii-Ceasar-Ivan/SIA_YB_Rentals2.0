@@ -36,7 +36,7 @@ def test_rls_enabled_and_forced_on_every_table():
                    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
                    WHERE c.relkind = 'r' AND n.nspname IN ('booking','billing','notification')
                    ORDER BY 1""").splitlines()
-    assert len(rows) == 13, rows   # booking 5, billing 4, notification 4
+    assert len(rows) == 15, rows   # booking 5, billing 6 (B3: + invoice_lines, refunds), notification 4
     assert all(r.endswith(":true:true") for r in rows), rows
 
 

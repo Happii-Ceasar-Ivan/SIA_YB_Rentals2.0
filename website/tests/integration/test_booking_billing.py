@@ -7,7 +7,7 @@ import httpx
 import pytest
 
 from helpers import (BILLING, BOOKING, GATEWAY, drop_queue, free_window, new_key, psql,
-                     reservation_body, sign, spy_messages, spy_queue, webhook_bytes)
+                     reservation_body, signed_headers, spy_messages, spy_queue, webhook_bytes)
 
 
 def book(body, key=None):
@@ -122,7 +122,7 @@ def test_tc08_invalid_signature_rejected():
     assert httpx.post(f"{BILLING}/v1/webhooks/payments", content=body).status_code == 401
     tampered = body.replace(b'"amount":', b'"amount":1,"x":')
     assert httpx.post(f"{BILLING}/v1/webhooks/payments", content=tampered,
-                      headers={"X-Signature": sign(body)}).status_code == 401
+                      headers=signed_headers(body)).status_code == 401   # signed for the original body
     inv = httpx.get(f"{BILLING}/v1/invoices/{res['invoice_id']}").json()
     assert inv["status"] == "PENDING" and inv["payments"] == []
     assert httpx.get(f"{BOOKING}/v1/reservations/{res['reservation_id']}").json()["status"] == "PENDING_PAYMENT"

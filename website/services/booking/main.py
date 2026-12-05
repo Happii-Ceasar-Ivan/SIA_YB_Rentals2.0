@@ -14,6 +14,8 @@ become CANCELLED/HOLD_EXPIRED, so the no_double_booking filter is unchanged.
 booking.vehicles is a read copy of fleet.vehicles (D-26), same ids, updated from
 fleet.vehicle.upserted (only newer versions apply); MAINTENANCE/OVERDUE/RETIRED are never
 offered (BR7).
+B3 (D-07): every event is written to booking.outbox in the same transaction as the change
+and published by the relay (shared/outbox.py); billing re-prices each invoice (D-31).
 """
 import asyncio
 import hashlib
@@ -40,6 +42,7 @@ from rules.pricing import build_quote
 from shared.authz import BadIdentity, can_read, identity
 from shared.common import create_pool, problem
 from shared.events import EventBus
+from shared.outbox import OutboxRelay, enqueue
 from shared.logging import (TraceLogMiddleware, outgoing_headers, reset_context,
                             set_context_from_headers, setup_logging)
 
@@ -159,11 +162,11 @@ async def sweep_holds() -> list:
             for r in rows:
                 await _audit(conn, "system", "reservation.expire", "reservation", str(r["id"]),
                              {"reason": "HOLD_EXPIRED"})
-    for r in rows:
-        await state["bus"].publish("booking.expired",
-                                   {"reservation_id": str(r["id"]), "vehicle_id": r["vehicle_id"],
-                                    "customer_id": r["customer_id"], "reason": "HOLD_EXPIRED"},
-                                   message_id=f"booking.expired:{r['id']}")
+                await enqueue(conn, "booking", "booking.expired",
+                              {"reservation_id": str(r["id"]), "vehicle_id": r["vehicle_id"],
+                               "customer_id": r["customer_id"], "reason": "HOLD_EXPIRED"},
+                              message_id=f"booking.expired:{r['id']}")
+    state["relay"].kick()
     if rows:
         log.info("holds expired", extra={"count": len(rows)})
     return rows
@@ -191,25 +194,28 @@ async def _on_payment_confirmed(message) -> None:
     async with message.process(requeue=True):
         evt = json.loads(message.body)
         log.info("payment confirmed", extra={"reservation_id": evt.get("reservation_id")})
-        row = await state["pool"].fetchrow(
-            """UPDATE booking.reservations SET status = 'CONFIRMED'
-               WHERE id = $1 AND status = 'PENDING_PAYMENT'
-               RETURNING id, vehicle_id, customer_id""",
-            uuid.UUID(evt["reservation_id"]),
-        )
+        async with state["pool"].acquire() as conn:
+            async with conn.transaction():
+                row = await conn.fetchrow(
+                    """UPDATE booking.reservations SET status = 'CONFIRMED'
+                       WHERE id = $1 AND status = 'PENDING_PAYMENT'
+                       RETURNING id, vehicle_id, customer_id""",
+                    uuid.UUID(evt["reservation_id"]),
+                )
+                if row:  # only the first delivery changes state (idempotent consumer)
+                    await enqueue(conn, "booking", "booking.confirmed",
+                                  {"reservation_id": str(row["id"]), "vehicle_id": row["vehicle_id"],
+                                   "customer_id": row["customer_id"], "gatewayRef": evt.get("gatewayRef")},
+                                  message_id=f"booking.confirmed:{row['id']}")
         if row is None:
             status = await state["pool"].fetchval(
                 "SELECT status FROM booking.reservations WHERE id = $1", uuid.UUID(evt["reservation_id"]))
             if status == "CANCELLED":
-                # Paid after the hold expired or was cancelled: needs a refund (B3).
-                log.error("payment for a cancelled reservation", extra={"reservation_id": evt.get("reservation_id")})
-        if row:  # only the first delivery changes state (idempotent consumer)
-            await state["bus"].publish(
-                "booking.confirmed",
-                {"reservation_id": str(row["id"]), "vehicle_id": row["vehicle_id"],
-                 "customer_id": row["customer_id"], "gatewayRef": evt.get("gatewayRef")},
-                message_id=f"booking.confirmed:{row['id']}",
-            )
+                # Paid after the hold expired or after a cancel: billing refunds it (D-31).
+                log.warning("payment for a cancelled reservation; billing refunds it",
+                            extra={"reservation_id": evt.get("reservation_id")})
+        else:
+            state["relay"].kick()
 
 
 async def on_vehicle_upserted(message) -> None:
@@ -251,6 +257,8 @@ async def lifespan(app: FastAPI):
     bus = EventBus()
     await bus.connect()
     state["bus"] = bus
+    state["relay"] = OutboxRelay(state["pool"], bus, "booking")
+    state["relay"].start()
     q = await bus.declare_queue("booking.payment.q", ["billing.payment.confirmed"])
     await q.consume(on_payment_confirmed)
     vq = await bus.declare_queue("booking.fleet.q", ["fleet.vehicle.upserted"])
@@ -258,6 +266,7 @@ async def lifespan(app: FastAPI):
     sweeper = asyncio.create_task(_hold_sweeper())
     yield
     sweeper.cancel()
+    await state["relay"].stop()
     await state["http"].aclose()
     await state["fleet"].aclose()
     await state["redis"].aclose()
@@ -399,6 +408,9 @@ async def create_reservation(body: ReservationIn, request: Request,
                         """INSERT INTO booking.idempotency_keys (key, request_hash, response_status, response_body)
                            VALUES ($1, $2, 201, $3::jsonb)""",
                         idempotency_key, req_hash, json.dumps(resp))
+                    # D-07: same transaction as the reservation (invoice_id is still null here).
+                    await enqueue(conn, "booking", "booking.created", resp,
+                                  message_id=f"booking.created:{resp['reservation_id']}")
             except asyncpg.exceptions.ExclusionViolationError:
                 return problem(409, "Vehicle already booked",
                                "The vehicle has an overlapping reservation for these dates",
@@ -418,8 +430,11 @@ async def create_reservation(body: ReservationIn, request: Request,
     billing_ms = None
     try:
         r = await state["http"].post("/internal/v1/invoices",
-                                     json={"reservation_id": resp["reservation_id"], "amount": resp["amount"],
-                                           "customer_id": body.customer_id, "branch": vehicle["branch"]},
+                                     json={"reservation_id": resp["reservation_id"], "amount": str(amount),
+                                           "customer_id": body.customer_id, "branch": vehicle["branch"],
+                                           "return_branch": quote["return_branch"],
+                                           "vehicle_class": vehicle["vehicle_class"],
+                                           "start": body.start.isoformat(), "end": body.end.isoformat()},
                                      headers=outgoing_headers())
         billing_ms = round((time.perf_counter() - t0) * 1000, 2)
         if r.status_code in (200, 201):
@@ -433,7 +448,7 @@ async def create_reservation(body: ReservationIn, request: Request,
             log.error("billing returned %s: %s", r.status_code, r.text)
     except httpx.HTTPError as exc:
         log.error("billing call failed: %s", exc)
-    await state["bus"].publish("booking.created", resp, message_id=f"booking.created:{resp['reservation_id']}")
+    state["relay"].kick()
     headers = {"X-Billing-Latency-Ms": str(billing_ms)} if billing_ms is not None else {}
     return JSONResponse(resp, status_code=201, headers=headers)
 
@@ -529,11 +544,12 @@ async def cancel_reservation(reservation_id: uuid.UUID, request: Request):
                           cancelled_at = now() WHERE id = $1""", reservation_id)
             await _audit(conn, ident.user_id, "reservation.cancel", "reservation", str(reservation_id),
                          {"previous_status": row["status"]})
-    await state["bus"].publish("booking.cancelled",
-                               {"reservation_id": str(reservation_id), "vehicle_id": row["vehicle_id"],
-                                "customer_id": row["customer_id"], "previous_status": row["status"],
-                                "reason": "CUSTOMER"},
-                               message_id=f"booking.cancelled:{reservation_id}")
+            await enqueue(conn, "booking", "booking.cancelled",
+                          {"reservation_id": str(reservation_id), "vehicle_id": row["vehicle_id"],
+                           "customer_id": row["customer_id"], "previous_status": row["status"],
+                           "reason": "CUSTOMER"},
+                          message_id=f"booking.cancelled:{reservation_id}")
+    state["relay"].kick()
     return {"reservation_id": str(reservation_id), "status": "CANCELLED", "cancel_reason": "CUSTOMER",
             "previous_status": row["status"], "cancellation_fee": 0, "cancellation_fee_status": "OPEN"}
 
@@ -558,13 +574,14 @@ async def extend_reservation(reservation_id: uuid.UUID, body: ExtendIn, request:
                                    reservation_id, body.new_end)
                 await _audit(conn, ident.user_id, "reservation.extend", "reservation", str(reservation_id),
                              {"old_end": row["end_at"].isoformat(), "new_end": body.new_end.isoformat()})
+                await enqueue(conn, "booking", "booking.extended",
+                              {"reservation_id": str(reservation_id), "vehicle_id": row["vehicle_id"],
+                               "customer_id": row["customer_id"], "new_end": body.new_end.isoformat()},
+                              message_id=f"booking.extended:{reservation_id}:{body.new_end.isoformat()}")
         except asyncpg.exceptions.ExclusionViolationError:
             return problem(409, "Vehicle already booked",
                            "The vehicle has another reservation in the extra time", vehicle_id=row["vehicle_id"])
-    await state["bus"].publish("booking.extended",
-                               {"reservation_id": str(reservation_id), "vehicle_id": row["vehicle_id"],
-                                "customer_id": row["customer_id"], "new_end": body.new_end.isoformat()},
-                               message_id=f"booking.extended:{reservation_id}:{body.new_end.isoformat()}")
+    state["relay"].kick()
     return {"reservation_id": str(reservation_id), "status": row["status"], "end": body.new_end.isoformat(),
             "extension_charge": 0, "extension_charge_status": "OPEN"}
 

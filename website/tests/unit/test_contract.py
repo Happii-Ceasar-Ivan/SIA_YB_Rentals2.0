@@ -51,7 +51,7 @@ def _ops(doc):
 def test_valid_json_and_version():
     doc = _contract()
     assert doc["openapi"] == "3.1.0"
-    assert doc["info"]["version"] == "1.0.0-b2"
+    assert doc["info"]["version"] == "1.0.0-b3"
     assert doc["servers"] == [{"url": "/"}]
     assert {"bearerAuth", "refreshCookie", "csrfHeader"} <= set(doc["components"]["securitySchemes"])
 

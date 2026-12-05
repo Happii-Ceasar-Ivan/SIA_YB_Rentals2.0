@@ -47,6 +47,7 @@ OWNER_OR_STAFF = frozenset({"customer", "branch_staff", "fleet_admin", "owner_ad
 CUSTOMER = frozenset({"customer"})
 DESK = frozenset({"branch_staff"})
 FLEET_ADMIN = frozenset({"fleet_admin"})
+OWNER_ADMIN = frozenset({"owner_admin"})
 VEHICLE_READERS = frozenset({"branch_staff", "fleet_admin", "owner_admin"})
 VEHICLE_ID = r"[0-9]{1,9}"
 # Per-route options: "cookies" forwards yb_refresh/yb_csrf + X-CSRF-Token;
@@ -71,7 +72,12 @@ ROUTES = [
     ("GET", re.compile(rf"^/api/v1/reservations/(?P<id>{UUID})$"), "booking", "/v1/reservations/{id}",
      OWNER_OR_STAFF, ()),
     ("GET", re.compile(rf"^/api/v1/invoices/(?P<id>{UUID})$"), "billing", "/v1/invoices/{id}", OWNER_OR_STAFF, ()),
-    # Payment provider callback; protected by HMAC + gatewayRef in billing.
+    # B3: checkout (customer's own invoice) and fee waivers (owner_admin, FR-PAY-005)
+    ("POST", re.compile(rf"^/api/v1/invoices/(?P<id>{UUID})/checkout$"), "billing", "/v1/invoices/{id}/checkout",
+     CUSTOMER, ()),
+    ("POST", re.compile(rf"^/api/v1/invoices/(?P<id>{UUID})/waivers$"), "billing", "/v1/invoices/{id}/waivers",
+     OWNER_ADMIN, ()),
+    # Payment provider callback; protected by HMAC(X-Timestamp + body), the replay window and gatewayRef in billing.
     ("POST", re.compile(r"^/api/v1/webhooks/payments$"), "billing", "/v1/webhooks/payments", PUBLIC, ()),
     # B1: customer service
     ("POST", re.compile(r"^/api/v1/auth/signup$"), "customer", "/v1/auth/signup", PUBLIC, ()),
@@ -95,7 +101,7 @@ ROUTES = [
      DESK, ()),
 ]
 SESSION_COOKIES = ("yb_refresh", "yb_csrf")
-FORWARD_HEADERS = {"content-type", "accept", "idempotency-key", "x-signature"}
+FORWARD_HEADERS = {"content-type", "accept", "idempotency-key", "x-signature", "x-timestamp"}
 RETURN_HEADERS = {"content-type", "idempotent-replay", "location", "retry-after"}
 TRACEPARENT_RE = re.compile(r"^00-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$")
 REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")

@@ -8,7 +8,7 @@ import uuid
 import httpx
 import pytest
 from auth_helpers import customer, flush_rate_limits
-from helpers import ENV, free_window, new_key, reservation_body, sign, webhook_bytes
+from helpers import ENV, free_window, new_key, reservation_body, signed_headers, webhook_bytes
 
 GW = "http://localhost:8080"
 SITE = ENV["SITE_ORIGIN"]
@@ -130,10 +130,10 @@ def test_reservation_and_invoice_through_gateway(cust):
 def test_webhook_through_gateway_needs_valid_hmac():
     body = webhook_bytes(str(uuid.uuid4()), 100.0, "GW-" + uuid.uuid4().hex)
     bad = httpx.post(GW + "/api/v1/webhooks/payments", content=body,
-                     headers={"Content-Type": "application/json", "X-Signature": "00" * 32})
+                     headers={**signed_headers(body), "X-Signature": "00" * 32})
     assert bad.status_code == 401
     good = httpx.post(GW + "/api/v1/webhooks/payments", content=body,
-                      headers={"Content-Type": "application/json", "X-Signature": sign(body)})
+                      headers=signed_headers(body))
     assert good.status_code == 404   # valid signature, unknown invoice
 
 

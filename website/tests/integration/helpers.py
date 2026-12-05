@@ -4,6 +4,7 @@ import hmac
 import json
 import random
 import subprocess
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -35,9 +36,22 @@ PH = timezone(timedelta(hours=8))
 
 
 def free_window(days: int = 3):
-    """Random far-future window on one of the test vehicles (1..10, never seeded)."""
-    start = datetime(2030, 1, 1, 8, tzinfo=PH) + timedelta(hours=random.randint(0, 24 * 365 * 20))
-    return random.randint(1, 10), start, start + timedelta(days=days)
+    """Random far-future window on one of the test vehicles (1..10, never seeded).
+
+    B3 fix: paid test bookings stay CONFIRMED and pile up across runs, so a blind random
+    window sometimes overlapped one and the guard (correctly) answered 409. The window is
+    now checked against active bookings, with a 7-day margin after it for tests that book
+    or extend right behind it."""
+    for _ in range(20):
+        v = random.randint(1, 10)
+        start = datetime(2030, 1, 1, 8, tzinfo=PH) + timedelta(hours=random.randint(0, 24 * 365 * 20))
+        end = start + timedelta(days=days)
+        busy = psql(f"""SELECT count(*) FROM booking.reservations WHERE vehicle_id = {v}
+                        AND status <> 'CANCELLED' AND tstzrange(start_at, end_at, '[)')
+                        && tstzrange('{(start - timedelta(days=1)).isoformat()}', '{(end + timedelta(days=7)).isoformat()}', '[)')""")
+        if busy == "0":
+            return v, start, end
+    raise RuntimeError("no free test window found in 20 tries")
 
 
 def reservation_body(vehicle_id, start, end, customer="cust-test"):
@@ -56,8 +70,15 @@ def psql(sql: str) -> str:
     return out.stdout.strip()
 
 
-def sign(body: bytes, secret: bytes = SECRET) -> str:
-    return hmac.new(secret, body, hashlib.sha256).hexdigest()
+def sign(body: bytes, ts, secret: bytes = SECRET) -> str:
+    """D-32: hex(HMAC-SHA256(secret, "<X-Timestamp>." + body))."""
+    return hmac.new(secret, str(ts).encode() + b"." + body, hashlib.sha256).hexdigest()
+
+
+def signed_headers(body: bytes, ts=None, secret: bytes = SECRET) -> dict:
+    """Headers of a correctly signed webhook; ts defaults to now (Unix seconds)."""
+    ts = str(int(time.time())) if ts is None else str(ts)
+    return {"Content-Type": "application/json", "X-Timestamp": ts, "X-Signature": sign(body, ts, secret)}
 
 
 def webhook_bytes(invoice_id, amount, gateway_ref, provider="GCASH") -> bytes:

@@ -2,11 +2,13 @@
 
 Public reads: GET /v1/rates, GET /v1/branches. Booking calls GET /v1/rates on the internal
 network when it quotes, so every price comes from this one card.
-Vehicles (D-26): fleet.vehicles is the master. Every create/update bumps `version` and,
-after commit, publishes `fleet.vehicle.upserted` with the full row; booking keeps its read
+Vehicles (D-26): fleet.vehicles is the master. Every create/update bumps `version` and
+writes `fleet.vehicle.upserted` (full row) to fleet.outbox in the same transaction (B3-4,
+D-07); the relay publishes it; booking keeps its read
 copy (same ids, used by the no_double_booking guard) in step and ignores older versions.
 """
 import json
+import uuid
 from contextlib import asynccontextmanager
 from typing import Literal
 
@@ -19,6 +21,7 @@ from rules.pricing import overdue_ladder
 from shared.authz import BadIdentity, identity
 from shared.common import create_pool, problem
 from shared.events import EventBus
+from shared.outbox import OutboxRelay, enqueue
 from shared.logging import TraceLogMiddleware, setup_logging
 
 Branch = Literal["QC", "MKT", "NAIA"]
@@ -51,7 +54,10 @@ async def lifespan(app: FastAPI):
     bus = EventBus()
     await bus.connect()
     state["bus"] = bus
+    state["relay"] = OutboxRelay(state["pool"], bus, "fleet")
+    state["relay"].start()
     yield
+    await state["relay"].stop()
     await bus.close()
     await state["pool"].close()
 
@@ -125,9 +131,10 @@ async def _audit(conn, actor: str, action: str, entity_id: str, details: dict) -
            VALUES ($1, $2, 'vehicle', $3, $4::jsonb)""", actor, action, entity_id, json.dumps(details))
 
 
-async def _publish(row) -> None:
-    await state["bus"].publish("fleet.vehicle.upserted", dict(row),
-                               message_id=f"fleet.vehicle.upserted:{row['id']}:{row['version']}")
+async def _enqueue(conn, row, suffix: str = "") -> None:
+    """Inside the caller's transaction (D-07). Booking applies only newer versions."""
+    await enqueue(conn, "fleet", "fleet.vehicle.upserted", dict(row),
+                  message_id=f"fleet.vehicle.upserted:{row['id']}:{row['version']}{suffix}")
 
 
 @app.get("/v1/vehicles")
@@ -156,9 +163,10 @@ async def create_vehicle(body: VehicleIn, request: Request):
                         VALUES ($1, $2, $3, $4, $5) RETURNING {VEHICLE_COLS}""",
                     body.plate, body.vehicle_class, body.branch, body.odometer_km, body.status)
                 await _audit(conn, ident.user_id, "vehicle.create", str(row["id"]), body.model_dump())
+                await _enqueue(conn, row)
         except asyncpg.exceptions.UniqueViolationError:
             return problem(409, "Plate already exists", plate=body.plate)
-    await _publish(row)
+    state["relay"].kick()
     return _public(row)
 
 
@@ -186,14 +194,19 @@ async def update_vehicle(vehicle_id: int, body: VehiclePatch, request: Request):
                 vehicle_id, body.branch, body.status, body.odometer_km)
             await _audit(conn, ident.user_id, "vehicle.update", str(vehicle_id),
                          {"before": {k: old[k] for k in changes}, "after": changes})
-    await _publish(row)
+            await _enqueue(conn, row)
+    state["relay"].kick()
     return _public(row)
 
 
 @app.post("/internal/v1/vehicles/resync")
 async def resync():
     """Republish every vehicle (repairs booking's read copy after a lost event). Not routed."""
-    rows = await state["pool"].fetch(f"SELECT {VEHICLE_COLS} FROM fleet.vehicles ORDER BY id")
-    for r in rows:
-        await _publish(r)
+    run = uuid.uuid4().hex[:12]   # a resync re-sends the same versions, so it needs its own ids
+    async with state["pool"].acquire() as conn:
+        async with conn.transaction():
+            rows = await conn.fetch(f"SELECT {VEHICLE_COLS} FROM fleet.vehicles ORDER BY id")
+            for r in rows:
+                await _enqueue(conn, r, f":resync-{run}")
+    state["relay"].kick()
     return {"published": len(rows)}
