@@ -9,6 +9,10 @@ export const VEHICLE_CLASSES = [
 ] as const; // A-24
 export type VehicleClass = (typeof VEHICLE_CLASSES)[number];
 
+/** The branch key everywhere (D-24): availability, quotes, reservations, Me.branch, desk board. */
+export const BRANCH_CODES = ["QC", "MKT", "NAIA"] as const;
+export type BranchCode = (typeof BRANCH_CODES)[number];
+
 export const ROLES = [
   "customer",
   "branch_staff",
@@ -18,47 +22,108 @@ export const ROLES = [
 ] as const; // A-03
 export type Role = (typeof ROLES)[number];
 
-// A-08: live statuses plus the B2-B4 draft ones.
+// Reservation statuses in the spec. An unpaid hold that runs out becomes CANCELLED
+// (cancel_reason HOLD_EXPIRED); "overdue" is a rental status, not a reservation one.
 export const RESERVATION_STATUSES = [
   "PENDING_PAYMENT",
   "CONFIRMED",
-  "CANCELLED",
   "ACTIVE",
-  "OVERDUE",
   "COMPLETED",
-  "EXPIRED",
+  "CANCELLED",
 ] as const;
 export type ReservationStatus = (typeof RESERVATION_STATUSES)[number];
+
+export const RENTAL_STATUSES = [
+  "READY",
+  "RELEASED",
+  "OVERDUE",
+  "RETURNED",
+  "CANCELLED",
+] as const;
+export type RentalStatus = (typeof RENTAL_STATUSES)[number];
+
+export const INVOICE_STATUSES = [
+  "PENDING",
+  "PAID",
+  "VOID",
+  "REFUNDED",
+] as const;
+export type InvoiceStatus = (typeof INVOICE_STATUSES)[number];
 
 export const LICENCE_STATUSES = ["PENDING", "VERIFIED", "REJECTED"] as const;
 export type LicenceStatus = (typeof LICENCE_STATUSES)[number];
 
 export const VEHICLE_STATUSES = [
   "AVAILABLE",
+  "RESERVED",
   "RENTED",
   "MAINTENANCE",
   "OVERDUE",
+  "RETIRED",
 ] as const;
 export type VehicleStatus = (typeof VEHICLE_STATUSES)[number];
 
 export const PMS_STATUSES = ["OK", "WARNING", "DUE"] as const;
 export type PmsStatus = (typeof PMS_STATUSES)[number];
 
-export const FUEL_LEVELS = ["E", "1/4", "1/2", "3/4", "F"] as const;
+export const FUEL_LEVELS = [
+  "EMPTY",
+  "QUARTER",
+  "HALF",
+  "THREE_QUARTER",
+  "FULL",
+] as const;
 export type FuelLevel = (typeof FUEL_LEVELS)[number];
 
-export const MAINTENANCE_KINDS = ["PMS", "REPAIR", "INSPECTION"] as const;
-export type MaintenanceKind = (typeof MAINTENANCE_KINDS)[number];
+export const PHOTO_ANGLES = [
+  "FRONT",
+  "REAR",
+  "LEFT",
+  "RIGHT",
+  "DETAIL",
+] as const;
+export type PhotoAngle = (typeof PHOTO_ANGLES)[number];
 
-/** RFC 9457 problem details (A-20). Extra members such as `vehicle_id`, `lock_used`,
- *  `errors`, `missing`, `mfa_required` stay readable through the index signature. */
+/** Dead-letter queues the spec accepts in the path (enum of the DLQ operations). */
+export const DLQ_QUEUES = [
+  "notification.dlq",
+  "rental.booking.q.dlq",
+  "booking.rental.q.dlq",
+  "fleet.rental.q.dlq",
+  "reporting.q.dlq",
+] as const;
+export type DlqQueue = (typeof DLQ_QUEUES)[number];
+
+export const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
+export type ImageType = (typeof IMAGE_TYPES)[number];
+
+/** One entry of Problem.errors: `{field, msg}` for validation, `{code, ...extra}` for
+ *  release/return rules (B4). Check `code` first. */
+export interface ProblemError {
+  field?: string;
+  msg?: string;
+  code?:
+    | "LICENCE_NOT_VERIFIED"
+    | "INVOICE_NOT_PAID"
+    | "PICKUP_PHOTOS_MISSING"
+    | "RETURN_PHOTOS_MISSING"
+    | "PHOTO_INVALID"
+    | "VEHICLE_NOT_RELEASABLE"
+    | "ODOMETER_BELOW_RECORD"
+    | "ODOMETER_BELOW_RELEASE";
+  [extra: string]: unknown;
+}
+
+/** RFC 9457 problem details (A-20). `detail` is not required by the spec. Extra members such
+ *  as `vehicle_id`, `lock_used`, `invoice_status`, `mfa_required` stay readable through the
+ *  index signature. */
 export interface Problem {
   type: string;
   title: string;
   status: number;
-  detail: string;
+  detail?: string;
   instance?: string;
-  errors?: { field: string; msg: string }[];
+  errors?: ProblemError[];
   mfa_required?: boolean;
   [extra: string]: unknown;
 }
@@ -76,7 +141,7 @@ export interface SignupRequest {
 export interface LoginRequest {
   email: string;
   password: string;
-  totp?: string;
+  totp?: string | null;
 }
 export interface PasswordResetRequest {
   email: string;
@@ -88,9 +153,10 @@ export interface PasswordResetConfirm {
 export interface TotpRequest {
   totp: string;
 }
+/** Licence upload only; rental photos have their own presign call. */
 export interface PresignedUrlRequest {
-  kind: "licence" | "rental_photo";
-  content_type: string;
+  kind: "licence";
+  content_type: ImageType;
 }
 export interface LicenceCreateRequest {
   number: string;
@@ -99,62 +165,96 @@ export interface LicenceCreateRequest {
 }
 export interface LicenceVerifyRequest {
   decision: "VERIFIED" | "REJECTED";
-  reason?: string;
+  reason?: string | null;
 }
 
 export interface VehiclesQuery {
-  branch?: string;
-  class?: VehicleClass;
+  branch?: BranchCode;
+  vehicle_class?: VehicleClass;
+  status?: VehicleStatus;
 }
 export interface AvailabilityQuery {
   start: string; // ISO 8601 with offset (A-23)
   end: string;
-  branch?: string;
+  branch?: BranchCode;
   vehicle_class?: VehicleClass;
 }
 export interface VehicleCreateRequest {
   plate: string;
   vehicle_class: VehicleClass;
-  branch: string;
-  daily_rate: number;
-  seats: number;
-  transmission: "AUTOMATIC" | "MANUAL";
+  branch: BranchCode;
+  odometer_km?: number;
+  status?: VehicleStatus;
 }
-export type VehiclePatchRequest = Partial<VehicleCreateRequest> & {
+/** At least one field. Retire = status RETIRED; move = branch. */
+export interface VehiclePatchRequest {
+  branch?: BranchCode;
   status?: VehicleStatus;
   odometer_km?: number;
-};
+}
 export interface QuoteRequest {
   vehicle_id: number;
   start: string;
   end: string;
-  return_branch: string;
+  return_branch?: BranchCode; // default = the vehicle's branch
 }
 /** A-18: no customer_id; the server takes the customer from the token. */
-export type ReserveRequest = Omit<QuoteRequest, "return_branch"> & {
-  return_branch?: string;
-};
+export type ReserveRequest = QuoteRequest;
 export interface ExtendRequest {
   new_end: string;
 }
+/** Waives one whole fee line; no amount is sent (the server uses the line's own amount). */
 export interface WaiverRequest {
-  amount: number;
-  reason: string;
+  line_id: number;
+  reason: string; // 5..500 characters
+}
+export interface PhotoRef {
+  angle: PhotoAngle;
+  key: string; // from POST /rentals/{id}/photos/presigned-url
+}
+export interface PresignRentalPhotoRequest {
+  content_type: ImageType;
 }
 export interface ReleaseRequest {
-  photos?: string[]; // upload keys of the pre-rental photos
+  odometer_km: number;
+  fuel: FuelLevel;
+  photos: PhotoRef[]; // FRONT, REAR, LEFT and RIGHT are all required
+}
+export interface DamageRequest {
+  severity: "MINOR" | "MODERATE" | "SEVERE";
+  notes: string;
+  photos?: PhotoRef[];
 }
 export interface ReturnRequest {
-  odometer: number;
+  odometer_km: number;
   fuel: FuelLevel;
-  photos: string[];
-  damage?: { description: string; photos?: string[] };
+  return_branch: BranchCode;
+  photos: PhotoRef[];
+  damage?: DamageRequest | null;
 }
 export interface MaintenanceCreateRequest {
-  kind: MaintenanceKind;
-  performed_on: string; // YYYY-MM-DD
-  odometer_km: number;
-  notes?: string;
+  odometer_km?: number | null; // omit = current odometer
+  notes?: string | null;
+}
+export interface DlqMessagesQuery {
+  limit?: number; // 1..100, default 20
+  offset?: number; // offset + limit at most 500
+}
+export interface DlqReplayRequest {
+  message_id: string;
+}
+export interface ReportPeriodQuery {
+  from: string; // YYYY-MM-DD, Asia/Manila
+  to: string; // inclusive, at most 366 days after `from`
+}
+export interface DashboardQuery extends ReportPeriodQuery {
+  branch?: BranchCode;
+}
+export interface ExportCsvQuery extends ReportPeriodQuery {
+  type: "bookings" | "payments";
+}
+export interface TodayQuery {
+  day?: string; // YYYY-MM-DD, default today in Asia/Manila
 }
 
 export type {
@@ -162,11 +262,23 @@ export type {
   Branch,
   RateCard,
   Vehicle,
+  VehicleList,
   AvailabilityResponse,
+  QuoteLine,
   Quote,
   ReservationCreated,
   Reservation,
+  ReservationList,
+  DlqQueueList,
+  DlqMessages,
+  DlqReplay,
+  Dashboard,
+  FleetStatus,
+  CancelResult,
+  ExtendResult,
   Invoice,
+  InvoiceLine,
+  Refund,
   CheckoutResponse,
   Me,
   TokenResponse,
@@ -179,9 +291,12 @@ export type {
   Licence,
   LicenceCreated,
   LicenceVerified,
-  DeskItem,
-  BranchToday,
-  ReleaseResponse,
-  ReturnResponse,
+  RentalSummary,
+  Rental,
+  RentalList,
+  TodayBoard,
+  ReleaseResult,
+  ReturnResult,
+  Maintenance,
   MaintenanceRecord,
 } from "./schemas";

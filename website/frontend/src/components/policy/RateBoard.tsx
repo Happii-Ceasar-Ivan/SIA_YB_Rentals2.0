@@ -4,7 +4,7 @@ import type { RateCard, VehicleClass } from "@/api";
 import { Car } from "@/components/site/Car";
 import { LitNumeral } from "@/components/site/LitNumeral";
 import { formatPeso } from "@/components/site/format";
-import { CLASS_NAME } from "./Ladder";
+import { CLASS_NAME } from "@/components/home/classes";
 import { useLit } from "./useLit";
 import "./policy.css";
 

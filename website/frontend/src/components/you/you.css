@@ -1,0 +1,270 @@
+/* "You" step: sign in, sign up, licence. Tokens only (DESIGN.md). */
+
+.yu {
+  display: grid;
+  max-width: var(--container);
+  margin: 0 auto;
+  padding: var(--padt) var(--gut) var(--padb);
+}
+.yu.is-booking {
+  grid-template-columns: 9.5rem minmax(0, 1fr);
+  gap: var(--s-6);
+  align-items: start;
+}
+.yu-body {
+  display: grid;
+  gap: var(--s-5);
+  width: 100%;
+  max-width: 36rem;
+  min-width: 0;
+}
+.yu:not(.is-booking) .yu-body {
+  margin: 0 auto;
+}
+.yu-body h1 {
+  margin: 0;
+  font: 700 var(--type-headline-size) / 1 var(--font-sign);
+  text-transform: uppercase;
+}
+@media (max-width: 960px) {
+  .yu.is-booking {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--s-4);
+  }
+}
+
+/* ---------- form on a light face ---------- */
+.yu-form,
+.yu-panel {
+  display: grid;
+  gap: var(--s-4);
+  padding: var(--s-5);
+  background: var(--pylon-face);
+  color: var(--ink);
+  border: 1px solid var(--hairline-light);
+  border-radius: var(--r-panel);
+}
+.yu-panel p,
+.yu-plain {
+  margin: 0;
+}
+.yu-field {
+  display: grid;
+  gap: var(--s-1);
+  min-width: 0;
+}
+.yu-field label {
+  font: 600 var(--type-field-label-size) / 1.2 var(--font-sign);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+}
+.yu-field input {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--target-min);
+  padding: 9px 10px;
+  background: var(--white);
+  color: var(--ink);
+  border: 1px solid var(--control-edge);
+  border-radius: var(--r-control);
+  font: 500 1rem / 1.3 var(--font-body);
+}
+.yu-field input:focus {
+  border-color: var(--ink);
+}
+.yu-field input[aria-invalid="true"] {
+  border-color: var(--signal-red);
+}
+.yu-hint {
+  color: var(--ink-muted);
+  font: 400 var(--type-small-size) / 1.4 var(--font-body);
+}
+.yu-field-error {
+  color: var(--problem-ink);
+  font: 400 var(--type-small-size) / 1.4 var(--font-body);
+}
+.yu-alt {
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: var(--type-body-app-size);
+}
+
+/* privacy consent */
+.yu-consent {
+  display: grid;
+  gap: var(--s-3);
+  margin: 0;
+  padding: var(--s-4);
+  border: 1px solid var(--hairline-light);
+  border-radius: var(--r-control);
+  font-size: var(--type-body-app-size);
+}
+.yu-consent legend {
+  padding: 0 var(--s-1);
+  font: 600 var(--type-field-label-size) / 1.2 var(--font-sign);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+}
+.yu-consent p {
+  margin: 0;
+}
+.yu-check {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  min-height: var(--target-min);
+  font-weight: 600;
+}
+.yu-check input {
+  flex: none;
+  width: 1.4rem;
+  height: 1.4rem;
+  accent-color: var(--ink);
+}
+.yu-check input[aria-invalid="true"] {
+  outline: 2px solid var(--signal-red);
+  outline-offset: 2px;
+}
+
+/* ---------- buttons ---------- */
+.yu-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-3);
+}
+.yu-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-2);
+  justify-self: start;
+  min-height: 48px;
+  padding: 14px var(--s-5);
+  background: var(--signal-red);
+  color: var(--white);
+  border: 0;
+  border-radius: var(--r-control);
+  box-shadow: var(--shadow-button);
+  font: 700 var(--type-button-label-size) / 1 var(--font-sign);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition:
+    background 150ms ease-out,
+    transform 150ms ease-out;
+}
+.yu-primary:hover {
+  background: var(--signal-red-press);
+}
+.yu-primary:active {
+  transform: translateY(1px);
+}
+.yu-primary[aria-busy="true"] {
+  cursor: progress;
+}
+.yu-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--target-min);
+  padding: 8px var(--s-4);
+  background: var(--white);
+  color: var(--ink);
+  border: 1px solid var(--ink);
+  border-radius: var(--r-control);
+  font: 600 var(--type-sign-label-size) / 1.1 var(--font-sign);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  text-decoration: none;
+  cursor: pointer;
+}
+.yu-secondary:hover {
+  background: var(--pylon-face-shade);
+}
+.yu-primary:focus-visible,
+.yu-secondary:focus-visible,
+.yu-field input:focus-visible,
+.yu-check input:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.yu-spinner {
+  width: 0.9rem;
+  height: 0.9rem;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: yu-spin 700ms linear infinite;
+}
+@keyframes yu-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .yu-spinner {
+    animation-duration: 2s;
+  }
+  .yu-primary {
+    transition: none;
+  }
+}
+
+/* ---------- licence status ---------- */
+.yu-status {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  font: 700 var(--type-title-size) / 1 var(--font-sign);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.yu-dot {
+  width: 0.7rem;
+  height: 0.7rem;
+  border-radius: 50%;
+  background: var(--ink-muted);
+}
+.yu-dot.is-ok {
+  background: var(--lane-green);
+}
+.yu-skeleton {
+  height: 12rem;
+  background: var(--pylon-face-shade);
+  border-radius: var(--r-panel);
+}
+
+/* ---------- reminder on booking pages ---------- */
+.yu-reminder {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  padding: 10px 13px;
+  background: var(--pylon-face);
+  color: var(--ink);
+  border: 1px solid var(--ink);
+  border-radius: var(--r-control);
+}
+.yu-reminder p {
+  margin: 0;
+  flex: 1 1 18rem;
+}
+.yu-reminder.is-rejected {
+  background: var(--problem-ground);
+  color: var(--problem-ink);
+  border-color: var(--signal-red);
+}
+.yu-reminder.is-rejected .yu-secondary {
+  color: var(--ink);
+}
+
+@media (max-width: 640px) {
+  .yu-form,
+  .yu-panel {
+    padding: var(--s-4);
+  }
+}

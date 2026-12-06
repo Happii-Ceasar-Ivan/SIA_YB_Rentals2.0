@@ -93,6 +93,15 @@ function checkAgainstSpec(
     return [`${at}: expected ${types.join("|")}, got ${actual}`];
   }
   const errors: string[] = [];
+  // enum and const are checked too: a mock that sends "Makati" for a branch code must fail.
+  if (Array.isArray(schema.enum) && !schema.enum.includes(value))
+    errors.push(
+      `${at}: ${JSON.stringify(value)} is not one of ${JSON.stringify(schema.enum)}`,
+    );
+  if ("const" in schema && schema.const !== value)
+    errors.push(
+      `${at}: expected ${JSON.stringify(schema.const)}, got ${JSON.stringify(value)}`,
+    );
   if (actual === "object") {
     const obj = value as Json;
     for (const k of (schema.required as string[] | undefined) ?? []) {
@@ -156,8 +165,14 @@ const trip = {
   vehicle_id: 1,
   start: "2026-12-10T10:00:00+08:00",
   end: "2026-12-12T10:00:00+08:00",
-  return_branch: "Quezon City",
+  return_branch: "MKT" as const, // vehicle 1 is at QC: the quote and booking carry a DROPOFF line
 };
+
+const photos = (rentalId: string) =>
+  (["FRONT", "REAR", "LEFT", "RIGHT"] as const).map((angle) => ({
+    angle,
+    key: `rentals/${rentalId}/${angle.toLowerCase()}.jpg`,
+  }));
 
 beforeAll(async () => {
   resetMockState({ now: NOW });
@@ -223,26 +238,22 @@ beforeAll(async () => {
   as(null);
   await step("branches", () => api.branches());
   await step("rates", () => api.rates());
-  await step("vehicles", () => api.vehicles({ branch: "Makati" }));
-  await step("vehicle", () => api.vehicle(1));
   await step("availability", () =>
     api.availability({
       start: trip.start,
       end: trip.end,
-      branch: "Quezon City",
+      branch: "QC",
     }),
   );
   await step("quote", () => api.quote(trip));
 
   as("u-fleet-1");
+  await step("vehicles", () => api.vehicles({ branch: "MKT" }));
   await step("createVehicle", () =>
     api.createVehicle({
       plate: "YB-0099",
       vehicle_class: "FAMILY_SUV",
-      branch: "NAIA Terminal 3",
-      daily_rate: 2500,
-      seats: 7,
-      transmission: "AUTOMATIC",
+      branch: "NAIA",
     }),
   );
   await step("updateVehicle", () =>
@@ -261,44 +272,82 @@ beforeAll(async () => {
   await step("reservation", () => api.reservation(reservationId));
   await step("invoice", () => api.invoice(invoiceId));
   await step("checkout", () => api.checkout(invoiceId));
-  as("u-owner-1");
-  await step("waive", () =>
-    api.waive(invoiceId, { amount: 100, reason: "Goodwill" }),
-  );
-  as("u-cust-1");
-  await step("cancelReservation", () => api.cancelReservation(reservationId));
-
-  as("u-staff-1");
-  await step("branchToday", () => api.branchToday("br-mkt"));
-  await step("releaseRental", () =>
-    api.releaseRental(
-      SEED.pickupReady,
-      { photos: ["rental_photo/a"] },
-      "rel-key",
-    ),
-  );
-  await step("returnRental", () =>
-    api.returnRental(
-      SEED.activeToday,
-      { odometer: 30000, fuel: "3/4", photos: ["rental_photo/b"] },
-      "ret-key",
-    ),
-  );
-  as("u-cust-1");
   await step("extendReservation", () =>
     api.extendReservation(SEED.pickupReady, {
       new_end: "2026-12-08T10:00:00+08:00",
     }),
   );
+  await step("cancelReservation", () => api.cancelReservation(reservationId));
+
+  // Desk (branch MKT): board, rental lookup, photo upload, release.
+  as("u-staff-1");
+  await step("branchToday", () => api.branchToday("MKT"));
+  await step("findRental", () => api.findRental(SEED.pickupReady));
+  await step("rental", () => api.rental(SEED.rentalPickupReady));
+  await step("presignRentalPhoto", () =>
+    api.presignRentalPhoto(SEED.rentalPickupReady, {
+      content_type: "image/jpeg",
+    }),
+  );
+  await step("releaseRental", () =>
+    api.releaseRental(
+      SEED.rentalPickupReady,
+      {
+        odometer_km: 11600,
+        fuel: "FULL",
+        photos: photos(SEED.rentalPickupReady),
+      },
+      "rel-key",
+    ),
+  );
+  // The overdue car comes back 3 h late: a RETURN invoice with a PENALTY line.
+  let penaltyInvoice = "";
+  let penaltyLine = 0;
+  await step("returnRental", async () => {
+    const r = await api.returnRental(
+      SEED.rentalOverdue,
+      {
+        odometer_km: 22500,
+        fuel: "HALF",
+        return_branch: "MKT",
+        photos: photos(SEED.rentalOverdue),
+      },
+      "ret-key",
+    );
+    penaltyInvoice = r.return_invoice!.invoice_id!;
+    penaltyLine = r.return_invoice!.lines![0].id;
+  });
+  as("u-owner-1");
+  await step("waive", () =>
+    api.waive(penaltyInvoice, { line_id: penaltyLine, reason: "Goodwill" }),
+  );
 
   as("u-fleet-1");
   await step("maintenance", () => api.maintenance(11));
   await step("addMaintenance", () =>
-    api.addMaintenance(11, {
-      kind: "PMS",
-      performed_on: "2026-12-01",
-      odometer_km: 28000,
-      notes: "Done",
+    api.addMaintenance(11, { odometer_km: 28000, notes: "Done" }),
+  );
+
+  // B5: dead-letter queues (it_admin) and reports.
+  as("u-it-1");
+  await step("dlqQueues", () => api.dlqQueues());
+  await step("dlqMessages", () => api.dlqMessages("rental.booking.q.dlq"));
+  await step("replayDeadLetter", () =>
+    api.replayDeadLetter(
+      "rental.booking.q.dlq",
+      `booking.confirmed:${SEED.pickupReady}`,
+    ),
+  );
+  as("u-owner-1");
+  await step("reportDashboard", () =>
+    api.reportDashboard({ from: "2026-12-01", to: "2026-12-31" }),
+  );
+  await step("reportFleetStatus", () => api.reportFleetStatus());
+  await step("reportExportCsv", () =>
+    api.reportExportCsv({
+      type: "payments",
+      from: "2026-12-01",
+      to: "2026-12-31",
     }),
   );
 });
@@ -333,6 +382,28 @@ describe("fixtures and mock responses parse with their zod schemas", () => {
     for (const u of makeUsers()) {
       expect(() => MeSchema.parse(toMe(u))).not.toThrow();
     }
+  });
+
+  it("puts the RETURN invoice id on the reservation after the car is returned (B5)", async () => {
+    resetMockState({ now: NOW });
+    as("u-cust-2");
+    expect((await api.reservation(SEED.overdue)).return_invoice_id).toBeNull();
+    as("u-staff-1");
+    const ret = await api.returnRental(
+      SEED.rentalOverdue,
+      {
+        odometer_km: 22500,
+        fuel: "HALF",
+        return_branch: "MKT",
+        photos: photos(SEED.rentalOverdue),
+      },
+      "ret-key-b5",
+    );
+    as("u-cust-2");
+    const res = await api.reservation(SEED.overdue);
+    expect(res.return_invoice_id).toBe(ret.return_invoice!.invoice_id);
+    expect((await api.invoice(res.return_invoice_id!)).kind).toBe("RETURN");
+    resetMockState({ now: NOW });
   });
 
   it("parses the seeded reservations and invoices", () => {
@@ -399,6 +470,17 @@ describe("openapi checker", () => {
     ]);
   });
 
+  it("rejects a value outside an enum or different from a const", () => {
+    const codes = { type: "string", enum: ["QC", "MKT", "NAIA"] };
+    expect(checkAgainstSpec(spec, codes, "MKT")).toEqual([]);
+    expect(checkAgainstSpec(spec, codes, "Makati")).toHaveLength(1);
+    // a nullable enum accepts null (OpenAPI 3.1 puts null in the type list)
+    const nullable = { type: ["string", "null"], enum: ["A", null] };
+    expect(checkAgainstSpec(spec, nullable, null)).toEqual([]);
+    expect(checkAgainstSpec(spec, nullable, "B")).toHaveLength(1);
+    expect(checkAgainstSpec(spec, { const: "PHP" }, "USD")).toHaveLength(1);
+  });
+
   it("requires a value to pass every part of allOf", () => {
     const schema = {
       allOf: [
@@ -462,6 +544,12 @@ describe("openapi.v1.json", () => {
         const content = response?.content as Json | undefined;
         const schema = (content?.["application/json"] as Json | undefined)
           ?.schema as Json | undefined;
+        // The CSV export answers text/csv: the spec must say so and the mock must send text.
+        if (!schema && content?.["text/csv"]) {
+          if (typeof bodies[e.id] !== "string")
+            problems.push(`${e.method} ${e.path}: expected a text/csv body`);
+          continue;
+        }
         if (!schema) {
           // A bodiless success (204) is fine when the spec lists that status and the mock sent no body.
           if (!(response && bodies[e.id] === undefined))

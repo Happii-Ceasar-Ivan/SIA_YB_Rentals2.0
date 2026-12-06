@@ -8,19 +8,14 @@ import {
   gsap,
   useMotion,
 } from "@/components/motion/motion";
+import { CLASS_NAME, CLASS_ORDER } from "@/components/home/classes";
 import { Car } from "@/components/site/Car";
 import { LitNumeral } from "@/components/site/LitNumeral";
 import { formatPeso } from "@/components/site/format";
 import { useLit } from "./useLit";
 import "./policy.css";
 
-export const CLASS_NAME: Record<VehicleClass, string> = {
-  ECONOMY_SEDAN: "Economy Sedan",
-  FAMILY_SUV: "Family SUV",
-  PREMIUM_VAN: "Premium Van",
-};
-
-const ORDER: VehicleClass[] = ["ECONOMY_SEDAN", "FAMILY_SUV", "PREMIUM_VAN"];
+const ORDER = CLASS_ORDER;
 const HOURS = [1, 2, 3, 4, 5, 6];
 const PLACEHOLDER = "–,–––";
 const STEP_SECONDS = 0.34;

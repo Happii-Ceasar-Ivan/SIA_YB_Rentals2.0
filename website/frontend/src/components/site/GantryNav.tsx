@@ -25,8 +25,20 @@ export function GantryNav() {
     return () => document.removeEventListener("keydown", onKey);
   }, [open]);
 
+  // A click or tap anywhere outside the nav closes the open menu.
+  const nav = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: PointerEvent) => {
+      if (!nav.current?.contains(e.target as Node)) setOpenAt(null);
+    };
+    document.addEventListener("pointerdown", onDown);
+    return () => document.removeEventListener("pointerdown", onDown);
+  }, [open]);
+
   return (
     <nav
+      ref={nav}
       className="gantry-nav"
       aria-label="Main"
       data-open={open ? "" : undefined}

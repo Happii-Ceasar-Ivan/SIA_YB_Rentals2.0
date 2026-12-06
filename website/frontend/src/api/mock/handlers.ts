@@ -1,34 +1,49 @@
 import { z } from "zod";
 import type { TransportRequest } from "../transport";
 import {
+  BRANCH_CODES,
+  DLQ_QUEUES,
   FUEL_LEVELS,
-  MAINTENANCE_KINDS,
+  IMAGE_TYPES,
+  PHOTO_ANGLES,
   VEHICLE_CLASSES,
   VEHICLE_STATUSES,
+  type BranchCode,
   type Invoice,
-  type MaintenanceRecord,
+  type InvoiceLine,
+  type Maintenance,
   type Me,
+  type ProblemError,
   type Quote,
+  type QuoteLine,
+  type Rental,
+  type RentalSummary,
   type Reservation,
   type Role,
   type Vehicle,
 } from "../types";
+import { dashboard, exportCsv, fleetStatus } from "./reports";
 import {
   BRANCHES,
-  CLASS_LABEL,
-  DROPOFF_FEE,
+  DAILY_RATE,
   MOCK_RESET_TOKEN,
   MOCK_TOTP,
   PENALTY_PER_HOUR,
+  PMS_INTERVAL_KM,
   makeRateCard,
   type MockUser,
 } from "./fixtures";
 import {
   HOLD_MINUTES,
-  effectiveStatus,
+  PICKUP_ANGLES,
+  makeInvoice,
   manilaDate,
+  newLineId,
+  rentalStatus,
+  setCsrfCookie,
   toIso,
   type MockState,
+  type RentalRec,
   type ReservationRec,
 } from "./state";
 
@@ -129,11 +144,23 @@ function requireSetup(ctx: MockContext): MockUser {
   return ctx.setupUser;
 }
 
-const tokenFor = (userId: string) => ({
-  access_token: `mock.${userId}`,
-  token_type: "Bearer" as const,
-  expires_in: 900,
-});
+/** Starts or rotates the mock session: a new access token (current generation) and a new yb_csrf cookie. */
+function issueTokens(s: MockState, userId: string) {
+  s.refreshUserId = userId;
+  setCsrfCookie(s, crypto.randomUUID());
+  return {
+    access_token: `mock.${userId}.${s.accessGen}`,
+    token_type: "Bearer" as const,
+    expires_in: 900,
+  };
+}
+
+/** Refresh and logout: header X-CSRF-Token must equal the yb_csrf cookie, else 403. */
+function requireCsrf(ctx: MockContext) {
+  const sent = ctx.headers["x-csrf-token"];
+  if (!sent || !ctx.state.csrf || sent !== ctx.state.csrf)
+    throw new Fail(403, "CSRF check failed");
+}
 
 function requireKey(ctx: MockContext): string {
   const key = ctx.headers["idempotency-key"];
@@ -198,15 +225,17 @@ const findVehicle = (s: MockState, id: number | string): Vehicle => {
   return v;
 };
 
-const branchByName = (name: string) => BRANCHES.find((b) => b.name === name);
+const isBranch = (code: string): code is BranchCode =>
+  (BRANCH_CODES as readonly string[]).includes(code);
 
-function unavailable(v: Vehicle): boolean {
-  return (
-    v.status === "MAINTENANCE" ||
-    v.status === "OVERDUE" ||
-    v.pms_status === "DUE"
-  );
-}
+/** Cannot be booked at all (quote and reserve answer 409). */
+const blocked = (v: Vehicle) =>
+  v.status === "MAINTENANCE" ||
+  v.status === "OVERDUE" ||
+  v.status === "RETIRED";
+
+/** Not offered in availability: blocked, or PMS due. */
+const unavailable = (v: Vehicle) => blocked(v) || v.pms_status === "DUE";
 
 /** Half-open ranges [start, end): back-to-back bookings do not clash. */
 function overlaps(
@@ -216,52 +245,64 @@ function overlaps(
   endMs: number,
   ignoreId?: string,
 ): boolean {
-  const now = s.now();
   for (const r of s.reservations.values()) {
     if (r.vehicle_id !== vehicleId || r.id === ignoreId) continue;
-    const st = effectiveStatus(r, now);
-    if (st === "CANCELLED" || st === "EXPIRED") continue;
+    if (r.status === "CANCELLED" || r.status === "COMPLETED") continue;
     if (Date.parse(r.start) < endMs && startMs < Date.parse(r.end)) return true;
   }
   return false;
 }
-
-const money = (n: number) => n.toLocaleString("en-US");
 
 /** The mock stands in for the server here: days = ceil(hours / 24), at least 1. */
 function computeQuote(
   v: Vehicle,
   startMs: number,
   endMs: number,
-  returnBranch: string,
+  returnBranch: BranchCode,
 ): Quote {
   const days = Math.max(1, Math.ceil((endMs - startMs) / HOUR / 24));
-  const lines = [
+  const rate = DAILY_RATE[v.vehicle_class];
+  const lines: QuoteLine[] = [
     {
-      label: `${CLASS_LABEL[v.vehicle_class]}, ${days} ${days === 1 ? "day" : "days"} at ${money(v.daily_rate)} a day`,
-      amount: v.daily_rate * days,
+      code: "RENTAL",
+      quantity: days,
+      unit_amount: rate,
+      amount: rate * days,
     },
   ];
-  if (returnBranch !== v.branch) {
+  const cross = returnBranch !== v.branch;
+  // BR8 amounts are not set yet (D-27): the line is shown with amount null, nothing is added.
+  if (cross) {
     lines.push({
-      label: "Drop-off at a different branch",
-      amount: DROPOFF_FEE,
+      code: "DROPOFF",
+      quantity: 1,
+      from: v.branch,
+      to: returnBranch,
+      amount: null,
     });
   }
   return {
-    amount: lines.reduce((sum, l) => sum + l.amount, 0),
+    vehicle_id: v.id,
+    vehicle_class: v.vehicle_class,
+    start: toIso(startMs),
+    end: toIso(endMs),
     currency: "PHP",
+    days,
+    pickup_branch: v.branch,
+    return_branch: returnBranch,
     lines,
+    amount: lines.reduce((sum, l) => sum + (l.amount ?? 0), 0),
+    dropoff_fee_pending: cross,
   };
 }
 
-/** The spec's Me: one role (the first), the branch name instead of an id. */
+/** The spec's Me: one role (the first), the branch code. */
 export function toMe(u: MockUser): Me {
   return {
     user_id: u.user_id,
     email: u.email,
     role: u.roles[0],
-    branch: BRANCHES.find((b) => b.id === u.branch_id)?.name ?? null,
+    branch: u.branch,
     name: u.name,
     mobile: u.mobile,
     address: u.address,
@@ -271,19 +312,29 @@ export function toMe(u: MockUser): Me {
 }
 
 function view(s: MockState, r: ReservationRec): Reservation {
+  const v = findVehicle(s, r.vehicle_id);
   return {
     id: r.id,
     vehicle_id: r.vehicle_id,
     customer_id: r.customer_id,
     start_at: r.start,
     end_at: r.end,
-    status: effectiveStatus(r, s.now()),
+    status: r.status,
     amount: r.amount,
     created_at: r.created_at,
-    branch: findVehicle(s, r.vehicle_id).branch,
+    branch: r.pickup_branch,
     invoice_id: r.invoice_id,
+    vehicle_class: v.vehicle_class,
     return_branch: r.return_branch,
-    hold_expires_at: r.hold_expires_at,
+    dropoff_fee_pending: r.dropoff_fee_pending,
+    cancel_reason: r.cancel_reason,
+    cancelled_at: r.cancelled_at,
+    hold_expires_at: r.status === "PENDING_PAYMENT" ? r.hold_expires_at : null,
+    // B5: the RETURN invoice, once the desk has returned the car and charges were found.
+    return_invoice_id:
+      [...s.invoices.values()].find(
+        (i) => i.reservation_id === r.id && i.kind === "RETURN",
+      )?.invoice_id ?? null,
   };
 }
 
@@ -309,59 +360,122 @@ function loadInvoice(ctx: MockContext, user: MockUser, id: string): Invoice {
   return inv;
 }
 
-function checkBranchScope(user: MockUser, vehicle: Vehicle) {
-  if (user.roles.includes("branch_staff")) {
-    const b = BRANCHES.find((x) => x.id === user.branch_id);
-    if (!b || b.name !== vehicle.branch) {
-      throw new Fail(403, "Not allowed", "This car belongs to another branch.");
-    }
-  }
+/** Waiver reasons are staff-only: customers get the invoice without them. */
+function invoiceFor(user: MockUser, inv: Invoice): Invoice {
+  if (!isCustomer(user)) return inv;
+  return {
+    ...inv,
+    lines: inv.lines.map((l) => {
+      const line = { ...l };
+      delete line.reason;
+      return line;
+    }),
+  };
 }
+
+const DESK = ["branch_staff", "owner_admin"] as const;
+
+/** A queue name from the path; anything outside the five dead-letter queues is 404. */
+function dlqQueue(name: string): (typeof DLQ_QUEUES)[number] {
+  const q = DLQ_QUEUES.find((x) => x === name);
+  if (!q) throw new Fail(404, "Not found", "Not a known dead-letter queue.");
+  return q;
+}
+
+/** `to` not before `from`, at most 366 days (422 "Invalid period"). */
+function checkPeriod(from: string, to: string) {
+  const days =
+    (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) /
+      86_400_000 +
+    1;
+  if (days < 1) throw new Fail(422, "Invalid period", "to is before from");
+  if (days > 366)
+    throw new Fail(422, "Invalid period", "the range is limited to 366 days");
+}
+
+/** A READY rental is visible only to the pickup branch's desk; a car that is out, to any desk. */
+function loadRental(ctx: MockContext, user: MockUser, id: string) {
+  const s = ctx.state;
+  const rental = s.rentals.get(id);
+  const res = rental && s.reservations.get(rental.reservation_id);
+  if (!rental || !res) throw new Fail(404, "Rental not found");
+  if (
+    rental.status === "READY" &&
+    user.roles.includes("branch_staff") &&
+    user.branch !== res.pickup_branch
+  ) {
+    throw new Fail(404, "Rental not found");
+  }
+  return { rental, res, vehicle: findVehicle(s, res.vehicle_id) };
+}
+
+function summary(s: MockState, rental: RentalRec): RentalSummary {
+  const res = s.reservations.get(rental.reservation_id)!;
+  const v = findVehicle(s, res.vehicle_id);
+  return {
+    rental_id: rental.rental_id,
+    reservation_id: res.id,
+    status: rentalStatus(rental, res, s.now()),
+    vehicle_id: v.id,
+    plate: v.plate,
+    vehicle_class: v.vehicle_class,
+    pickup_branch: res.pickup_branch,
+    return_branch: res.return_branch,
+    start: res.start,
+    end: res.end,
+    invoice_id: res.invoice_id,
+  };
+}
+
+const rentalPhotoKey = /^rentals\/([^/]+)\//;
 
 const genericLogin = () =>
   new Fail(401, "Sign-in failed", "Check your email and password.");
 
 // ---- request bodies ----
 
-const rangeSchema = z.object({
+const branchEnum = z.enum(BRANCH_CODES);
+
+const quoteSchema = z.object({
   vehicle_id: z.number().int().positive(),
   start: tzDate,
   end: tzDate,
-  return_branch: z.string().min(1),
+  return_branch: branchEnum.optional(),
 });
 
-// A reservation may leave the return branch out (the server ignores it today).
-const reserveSchema = rangeSchema.extend({
-  return_branch: z.string().min(1).optional(),
-});
-
-function checkRange(body: {
-  start: string;
-  end: string;
-  return_branch?: string;
-}) {
+function checkRange(body: { start: string; end: string }) {
   if (Date.parse(body.end) <= Date.parse(body.start)) {
     throw fieldError("End must be after start.", "end", "must be after start");
   }
-  if (body.return_branch && !branchByName(body.return_branch)) {
-    throw fieldError(
-      "Unknown return branch.",
-      "return_branch",
-      "unknown branch",
-    );
-  }
 }
 
-const vehicleFields = {
-  plate: z.string().min(3),
-  vehicle_class: z.enum(VEHICLE_CLASSES),
-  branch: z.string().refine((b) => !!branchByName(b), "unknown branch"),
-  daily_rate: z.number().positive(),
-  seats: z.number().int().positive(),
-  transmission: z.enum(["AUTOMATIC", "MANUAL"]),
-};
+const photoRef = z.object({
+  angle: z.enum(PHOTO_ANGLES),
+  key: z.string().min(1),
+});
 
-// ---- handlers, keyed "METHOD /path" exactly as in contract/endpoints.ts ----
+/** 422 with every unmet rule listed in errors[] as {code, ...extra} (B4). */
+const rules = (title: string, errors: ProblemError[]) =>
+  new Fail(422, title, "Some requirements are not met.", { errors });
+
+function photoErrors(
+  rentalId: string,
+  photos: { angle: string; key: string }[],
+  need: readonly string[],
+  missingCode: ProblemError["code"],
+): ProblemError[] {
+  const errors: ProblemError[] = [];
+  const bad = photos.filter(
+    (p) => rentalPhotoKey.exec(p.key)?.[1] !== rentalId,
+  );
+  if (bad.length)
+    errors.push({ code: "PHOTO_INVALID", keys: bad.map((p) => p.key) });
+  const have = new Set(photos.map((p) => p.angle));
+  const missing = need.filter((a) => !have.has(a));
+  if (missing.length)
+    errors.push({ code: missingCode, missing_angles: missing });
+  return errors;
+}
 
 export const handlers: Record<string, Handler> = {
   "POST /auth/signup": (ctx) => {
@@ -392,7 +506,7 @@ export const handlers: Record<string, Handler> = {
       mobile: b.mobile,
       address: b.address ?? null,
       roles: ["customer"],
-      branch_id: null,
+      branch: null,
       mfa_enabled: false,
       password: b.password,
       licence: null,
@@ -435,18 +549,23 @@ export const handlers: Record<string, Handler> = {
       }
       if (b.totp !== MOCK_TOTP) throw genericLogin();
     }
-    s.refreshUserId = u.user_id;
-    return ok(tokenFor(u.user_id));
+    return ok(issueTokens(s, u.user_id));
   },
 
   "POST /auth/refresh": (ctx) => {
+    requireCsrf(ctx);
     const id = ctx.state.refreshUserId;
-    if (!id) throw new Fail(401, "Session ended", "Sign in again.");
-    return ok(tokenFor(id));
+    if (!id) {
+      setCsrfCookie(ctx.state, null);
+      throw new Fail(401, "Session ended", "Sign in again.");
+    }
+    return ok(issueTokens(ctx.state, id));
   },
 
   "POST /auth/logout": (ctx) => {
+    requireCsrf(ctx);
     ctx.state.refreshUserId = null;
+    setCsrfCookie(ctx.state, null);
     return noContent();
   },
 
@@ -488,22 +607,21 @@ export const handlers: Record<string, Handler> = {
     if (b.totp !== MOCK_TOTP)
       throw new Fail(401, "Code not valid", "Check the code and try again.");
     u.mfa_enabled = true;
-    ctx.state.refreshUserId = u.user_id;
-    return ok(tokenFor(u.user_id));
+    return ok(issueTokens(ctx.state, u.user_id));
   },
 
   "GET /me": (ctx) => ok(toMe(requireUser(ctx))),
 
   "POST /uploads/presigned-url": (ctx) => {
     requireUser(ctx);
-    const b = parse(
+    parse(
       z.object({
-        kind: z.enum(["licence", "rental_photo"]),
+        kind: z.literal("licence"),
         content_type: z.enum(["image/jpeg", "image/png", "image/webp"]),
       }),
       ctx.body,
     );
-    const key = `${b.kind}/${crypto.randomUUID()}`;
+    const key = `licence/${crypto.randomUUID()}`;
     return ok({
       url: "https://uploads.example.test/",
       fields: { key, policy: "mock", signature: "mock" },
@@ -598,24 +716,40 @@ export const handlers: Record<string, Handler> = {
   "GET /rates": () => ok(makeRateCard()),
 
   "GET /vehicles": (ctx) => {
-    const cls = ctx.query.class;
-    if (cls && !(VEHICLE_CLASSES as readonly string[]).includes(cls)) {
-      throw fieldError("Unknown class.", "class", "unknown class");
+    requireUser(ctx, "branch_staff", "fleet_admin", "owner_admin");
+    const { branch, vehicle_class, status } = ctx.query;
+    const checks: [string, string | undefined, readonly string[]][] = [
+      ["branch", branch, BRANCH_CODES],
+      ["vehicle_class", vehicle_class, VEHICLE_CLASSES],
+      ["status", status, VEHICLE_STATUSES],
+    ];
+    for (const [field, value, allowed] of checks) {
+      if (value && !allowed.includes(value)) {
+        throw fieldError(`Unknown ${field}.`, field, `unknown ${field}`);
+      }
     }
-    return ok(
-      ctx.state.vehicles.filter(
+    return ok({
+      items: ctx.state.vehicles.filter(
         (v) =>
-          (!ctx.query.branch || v.branch === ctx.query.branch) &&
-          (!cls || v.vehicle_class === cls),
+          (!branch || v.branch === branch) &&
+          (!vehicle_class || v.vehicle_class === vehicle_class) &&
+          (!status || v.status === status),
       ),
-    );
+    });
   },
 
-  "GET /vehicles/{id}": (ctx) => ok(findVehicle(ctx.state, ctx.params.id)),
-
   "POST /vehicles": (ctx) => {
-    requireUser(ctx, "fleet_admin", "owner_admin");
-    const b = parse(z.object(vehicleFields), ctx.body);
+    requireUser(ctx, "fleet_admin");
+    const b = parse(
+      z.object({
+        plate: z.string().regex(/^[A-Z0-9-]{2,12}$/),
+        vehicle_class: z.enum(VEHICLE_CLASSES),
+        branch: branchEnum,
+        odometer_km: z.number().int().nonnegative().optional(),
+        status: z.enum(VEHICLE_STATUSES).optional(),
+      }),
+      ctx.body,
+    );
     const s = ctx.state;
     if (s.vehicles.some((v) => v.plate === b.plate)) {
       throw new Fail(
@@ -624,33 +758,58 @@ export const handlers: Record<string, Handler> = {
         `${b.plate} is already in the fleet.`,
       );
     }
+    const odometer = b.odometer_km ?? 0;
     const v: Vehicle = {
-      ...b,
       id: Math.max(0, ...s.vehicles.map((x) => x.id)) + 1,
-      status: "AVAILABLE",
-      odometer_km: 0,
-      photos: [],
+      plate: b.plate,
+      vehicle_class: b.vehicle_class,
+      branch: b.branch,
+      status: b.status ?? "AVAILABLE",
+      odometer_km: odometer,
+      odometer_at_last_pms: odometer,
+      since_pms_km: 0,
       pms_status: "OK",
-      km_since_pms: 0,
     };
     s.vehicles.push(v);
     return ok(v, 201);
   },
 
   "PATCH /vehicles/{id}": (ctx) => {
-    requireUser(ctx, "fleet_admin", "owner_admin");
+    requireUser(ctx, "fleet_admin");
     const v = findVehicle(ctx.state, ctx.params.id);
     const b = parse(
       z
         .object({
-          ...vehicleFields,
+          branch: branchEnum,
           status: z.enum(VEHICLE_STATUSES),
-          odometer_km: z.number().nonnegative(),
+          odometer_km: z.number().int().nonnegative(),
         })
         .partial(),
       ctx.body,
     );
+    if (Object.keys(b).length === 0) {
+      throw fieldError(
+        "Send at least one field.",
+        "body",
+        "at least one field",
+      );
+    }
+    if (
+      (b.status === "AVAILABLE" || b.status === "RESERVED") &&
+      v.pms_status === "DUE"
+    ) {
+      throw new Fail(409, "PMS due", "Record the service before releasing it.");
+    }
     Object.assign(v, b);
+    if (b.odometer_km !== undefined) {
+      v.since_pms_km = b.odometer_km - (v.odometer_at_last_pms ?? 0);
+      if (v.since_pms_km >= PMS_INTERVAL_KM) {
+        v.pms_status = "DUE";
+        v.status = "MAINTENANCE"; // blocks the vehicle by itself
+      } else if (v.since_pms_km >= PMS_INTERVAL_KM * 0.9) {
+        v.pms_status = "WARNING";
+      }
+    }
     return ok(v);
   },
 
@@ -683,6 +842,15 @@ export const handlers: Record<string, Handler> = {
         "start/end need timezone and end > start",
       ); // A-23
     }
+    if (branch && !isBranch(branch)) {
+      throw fieldError("Unknown branch.", "branch", "unknown branch");
+    }
+    if (
+      vehicle_class &&
+      !(VEHICLE_CLASSES as readonly string[]).includes(vehicle_class)
+    ) {
+      throw fieldError("Unknown class.", "vehicle_class", "unknown class");
+    }
     const vehicles = ctx.state.vehicles
       .filter(
         (v) =>
@@ -695,20 +863,28 @@ export const handlers: Record<string, Handler> = {
         plate: v.plate,
         vehicle_class: v.vehicle_class,
         branch: v.branch,
-        daily_rate: v.daily_rate,
+        daily_rate: DAILY_RATE[v.vehicle_class],
       }));
     return ok({ start, end, count: vehicles.length, vehicles });
   },
 
   "POST /quotes": (ctx) => {
-    const b = parse(rangeSchema, ctx.body);
+    const b = parse(quoteSchema, ctx.body);
     checkRange(b);
+    const v = findVehicle(ctx.state, b.vehicle_id);
+    if (blocked(v)) {
+      throw new Fail(
+        409,
+        "Vehicle not available",
+        `The vehicle is ${v.status}.`,
+      );
+    }
     return ok(
       computeQuote(
-        findVehicle(ctx.state, b.vehicle_id),
+        v,
         Date.parse(b.start),
         Date.parse(b.end),
-        b.return_branch,
+        b.return_branch ?? v.branch,
       ),
     );
   },
@@ -716,7 +892,8 @@ export const handlers: Record<string, Handler> = {
   "POST /reservations": (ctx) => {
     const user = requireUser(ctx, "customer");
     const key = requireKey(ctx);
-    const b = parse(reserveSchema, ctx.body);
+    // customer_id is ignored: the owner is the signed-in customer (A-18).
+    const b = parse(quoteSchema, ctx.body);
     const replay = replayFor(ctx, user, key, b);
     if (replay) return replay;
     checkRange(b);
@@ -724,7 +901,7 @@ export const handlers: Record<string, Handler> = {
     const v = findVehicle(s, b.vehicle_id);
     const startMs = Date.parse(b.start);
     const endMs = Date.parse(b.end);
-    if (unavailable(v) || overlaps(s, v.id, startMs, endMs)) {
+    if (blocked(v) || overlaps(s, v.id, startMs, endMs)) {
       throw new Fail(
         409,
         "Vehicle already booked",
@@ -735,10 +912,10 @@ export const handlers: Record<string, Handler> = {
         },
       );
     }
-    const returnBranch = b.return_branch ?? v.branch;
-    const q = computeQuote(v, startMs, endMs, returnBranch);
+    const q = computeQuote(v, startMs, endMs, b.return_branch ?? v.branch);
     const id = crypto.randomUUID();
     const invoiceId = crypto.randomUUID();
+    const holdExpires = toIso(s.now() + HOLD_MINUTES * 60_000);
     s.reservations.set(id, {
       id,
       customer_id: user.user_id,
@@ -748,18 +925,26 @@ export const handlers: Record<string, Handler> = {
       status: "PENDING_PAYMENT",
       amount: q.amount,
       created_at: toIso(s.now()),
-      return_branch: returnBranch,
-      hold_expires_at: toIso(s.now() + HOLD_MINUTES * 60_000),
+      pickup_branch: q.pickup_branch,
+      return_branch: q.return_branch,
+      dropoff_fee_pending: q.dropoff_fee_pending,
+      cancel_reason: null,
+      cancelled_at: null,
+      hold_expires_at: holdExpires,
       invoice_id: invoiceId,
     });
-    s.invoices.set(invoiceId, {
+    makeInvoice(s, {
       invoice_id: invoiceId,
       reservation_id: id,
-      amount: q.amount,
-      status: "PENDING",
-      paid_at: null,
-      payments: [],
-      lines: q.lines,
+      lines: q.lines.map((l): InvoiceLine => ({
+        id: newLineId(s),
+        code: l.code,
+        quantity: l.quantity ?? 1,
+        unit_amount: l.unit_amount ?? null,
+        amount: l.amount,
+        ...(l.from ? { from: l.from } : {}),
+        ...(l.to ? { to: l.to } : {}),
+      })),
     });
     return remember(
       ctx,
@@ -775,6 +960,11 @@ export const handlers: Record<string, Handler> = {
           start: b.start,
           end: b.end,
           invoice_id: invoiceId,
+          pickup_branch: q.pickup_branch,
+          return_branch: q.return_branch,
+          lines: q.lines,
+          dropoff_fee_pending: q.dropoff_fee_pending,
+          hold_expires_at: holdExpires,
         },
         201,
       ),
@@ -786,12 +976,12 @@ export const handlers: Record<string, Handler> = {
     if (ctx.query.mine !== "true") {
       throw new Fail(400, "Unsupported filter", "Only mine=true is supported.");
     }
-    return ok(
-      [...ctx.state.reservations.values()]
+    return ok({
+      items: [...ctx.state.reservations.values()]
         .filter((r) => r.customer_id === user.user_id)
         .sort((a, b) => Date.parse(b.start) - Date.parse(a.start))
         .map((r) => view(ctx.state, r)),
-    );
+    });
   },
 
   "GET /reservations/{id}": (ctx) =>
@@ -799,21 +989,48 @@ export const handlers: Record<string, Handler> = {
 
   "POST /reservations/{id}/cancel": (ctx) => {
     const r = loadReservation(ctx, requireUser(ctx), ctx.params.id);
-    const st = effectiveStatus(r, ctx.state.now());
-    if (
-      st === "ACTIVE" ||
-      st === "OVERDUE" ||
-      st === "COMPLETED" ||
-      st === "EXPIRED"
-    ) {
+    const s = ctx.state;
+    if (r.status !== "PENDING_PAYMENT" && r.status !== "CONFIRMED") {
       throw new Fail(
         409,
         "Cannot cancel",
-        `A ${st.toLowerCase()} reservation cannot be cancelled.`,
+        `A ${r.status.toLowerCase()} reservation cannot be cancelled.`,
       );
     }
+    const previous = r.status;
+    const at = toIso(s.now());
     r.status = "CANCELLED";
-    return ok(view(ctx.state, r));
+    r.cancel_reason = "CUSTOMER";
+    r.cancelled_at = at;
+    r.hold_expires_at = null;
+    const inv = s.invoices.get(r.invoice_id);
+    if (inv?.status === "PENDING") {
+      inv.status = "VOID";
+      inv.voided_at = at;
+      inv.void_reason = "CANCELLED";
+    } else if (inv?.status === "PAID") {
+      // D-31: the whole payment comes back (the cancellation fee is still OPEN).
+      inv.refunds.push({
+        id: crypto.randomUUID(),
+        amount: inv.amount,
+        reason: "CANCELLED",
+        status: "REFUNDED",
+        requested_at: at,
+        completed_at: at,
+      });
+      inv.status = "REFUNDED";
+    }
+    for (const rental of s.rentals.values()) {
+      if (rental.reservation_id === r.id) rental.status = "CANCELLED";
+    }
+    return ok({
+      reservation_id: r.id,
+      status: "CANCELLED",
+      cancel_reason: "CUSTOMER",
+      previous_status: previous,
+      cancellation_fee: 0,
+      cancellation_fee_status: "OPEN",
+    });
   },
 
   "POST /reservations/{id}/extend": (ctx) => {
@@ -821,23 +1038,23 @@ export const handlers: Record<string, Handler> = {
     const b = parse(z.object({ new_end: tzDate }), ctx.body);
     const r = loadReservation(ctx, user, ctx.params.id);
     const s = ctx.state;
-    const st = effectiveStatus(r, s.now());
-    if (st !== "CONFIRMED" && st !== "ACTIVE") {
+    if (r.status !== "CONFIRMED" && r.status !== "ACTIVE") {
       throw new Fail(
         409,
         "Cannot extend",
-        `A ${st.toLowerCase()} reservation cannot be extended.`,
+        `A ${r.status.toLowerCase()} reservation cannot be extended.`,
       );
     }
-    const newEnd = Date.parse(b.new_end);
-    if (newEnd <= Date.parse(r.end)) {
+    if (Date.parse(b.new_end) <= Date.parse(r.end)) {
       throw fieldError(
         "The new end must be after the current end.",
         "new_end",
         "must be after the current end",
       );
     }
-    if (overlaps(s, r.vehicle_id, Date.parse(r.end), newEnd, r.id)) {
+    if (
+      overlaps(s, r.vehicle_id, Date.parse(r.end), Date.parse(b.new_end), r.id)
+    ) {
       throw new Fail(
         409,
         "Vehicle already booked",
@@ -848,269 +1065,582 @@ export const handlers: Record<string, Handler> = {
         },
       );
     }
-    const q = computeQuote(
-      findVehicle(s, r.vehicle_id),
-      Date.parse(r.start),
-      newEnd,
-      r.return_branch,
-    );
-    const extra = q.amount - r.amount;
-    const inv = s.invoices.get(r.invoice_id)!;
-    if (extra > 0) {
-      (inv.lines ??= []).push({ label: "Extra days", amount: extra });
-      inv.amount += extra;
-      if (inv.status === "PAID") {
-        inv.status = "PENDING"; // balance due for the extension
-        inv.paid_at = null;
-      }
-    }
+    // The extension charge is still OPEN (D-28): the end moves, the invoice does not.
     r.end = b.new_end;
-    r.amount = q.amount;
-    return ok(view(s, r));
+    return ok({
+      reservation_id: r.id,
+      status: r.status,
+      end: r.end,
+      extension_charge: 0,
+      extension_charge_status: "OPEN",
+    });
   },
 
-  "GET /invoices/{id}": (ctx) =>
-    ok(loadInvoice(ctx, requireUser(ctx), ctx.params.id)),
+  "GET /invoices/{id}": (ctx) => {
+    const user = requireUser(ctx);
+    return ok(invoiceFor(user, loadInvoice(ctx, user, ctx.params.id)));
+  },
 
   "POST /invoices/{id}/checkout": (ctx) => {
     const inv = loadInvoice(ctx, requireUser(ctx, "customer"), ctx.params.id);
-    if (inv.status === "PAID")
-      throw new Fail(409, "Already paid", "This invoice has been paid.");
+    if (inv.status !== "PENDING") {
+      throw new Fail(409, "Invoice cannot be paid", "", {
+        invoice_status: inv.status,
+      });
+    }
+    // The in-app TEST gateway page (/mock-gateway/[token], mock builds only). It redirects
+    // to /booking/payment-return like services/mock_gateway does.
+    const origin =
+      typeof window === "undefined"
+        ? "http://localhost:3000"
+        : window.location.origin;
     return ok({
-      checkout_url: `https://pay.example.test/checkout/${inv.invoice_id}`,
+      checkout_url: `${origin}/mock-gateway/${inv.invoice_id}`,
+      expires_at: toIso(ctx.state.now() + HOLD_MINUTES * 60_000),
+      invoice_id: inv.invoice_id,
+      amount: inv.amount,
+      currency: "PHP",
     });
   },
 
   "POST /invoices/{id}/waivers": (ctx) => {
     const user = requireUser(ctx, "owner_admin");
     const inv = loadInvoice(ctx, user, ctx.params.id);
+    // No amount is sent: the waived amount is the line's own amount.
     const b = parse(
-      z.object({ amount: z.number().positive(), reason: z.string().min(3) }),
+      z.object({
+        line_id: z.number().int().min(1),
+        reason: z.string().min(5).max(500),
+      }),
       ctx.body,
     );
-    if (inv.status === "PAID")
-      throw new Fail(409, "Already paid", "A paid invoice cannot be waived.");
-    if (b.amount > inv.amount) {
-      throw fieldError(
-        "The waiver is larger than the invoice.",
-        "amount",
-        "larger than the invoice",
+    if (inv.status !== "PENDING") {
+      throw new Fail(
+        409,
+        "Invoice is not open",
+        "Only unpaid invoices can be waived.",
+        {
+          invoice_status: inv.status,
+        },
       );
     }
-    (inv.lines ??= []).push({
-      label: `Waived: ${b.reason}`,
-      amount: -b.amount,
+    const line = inv.lines.find((l) => l.id === b.line_id);
+    if (!line) throw new Fail(404, "Line not found");
+    if (inv.lines.some((l) => l.waives_line_id === line.id)) {
+      throw new Fail(409, "Already waived", "", { line_id: line.id });
+    }
+    if (
+      (line.code !== "PENALTY" && line.code !== "DROPOFF") ||
+      line.amount === null
+    ) {
+      throw fieldError(
+        "Only a fee line with an amount can be waived.",
+        "line_id",
+        "not a waivable fee line",
+      );
+    }
+    inv.lines.push({
+      id: newLineId(ctx.state),
+      code: "WAIVER",
+      quantity: 1,
+      unit_amount: null,
+      amount: -line.amount,
+      waives_line_id: line.id,
+      reason: b.reason,
     });
-    inv.amount -= b.amount;
+    inv.amount -= line.amount;
     return ok(inv);
   },
 
   "GET /branches/{id}/today": (ctx) => {
-    const user = requireUser(ctx, "branch_staff", "owner_admin", "fleet_admin");
-    const branch = BRANCHES.find((b) => b.id === ctx.params.id);
-    if (!branch) throw new Fail(404, "Branch not found");
-    if (user.roles.includes("branch_staff") && user.branch_id !== branch.id) {
+    const user = requireUser(ctx, ...DESK);
+    const code = ctx.params.id;
+    if (!isBranch(code)) throw new Fail(404, "Branch not found");
+    if (user.roles.includes("branch_staff") && user.branch !== code) {
       throw new Fail(403, "Not allowed", "This is another branch.");
     }
     const s = ctx.state;
     const now = s.now();
-    const today = manilaDate(now);
-    const item = (r: ReservationRec) => {
-      const v = findVehicle(s, r.vehicle_id);
-      return {
-        reservation_id: r.id,
-        status: effectiveStatus(r, now),
-        customer_name:
-          s.users.find((u) => u.user_id === r.customer_id)?.name ?? "Customer",
-        vehicle_id: v.id,
-        plate: v.plate,
-        vehicle_class: v.vehicle_class,
-        start: r.start,
-        end: r.end,
-        return_branch: r.return_branch,
-      };
-    };
-    const all = [...s.reservations.values()];
-    const status = (r: ReservationRec) => effectiveStatus(r, now);
+    const day = ctx.query.day ?? manilaDate(now);
+    if (!calendarDate.safeParse(day).success) {
+      throw fieldError("day must be YYYY-MM-DD.", "day", "must be YYYY-MM-DD");
+    }
+    const rows = [...s.rentals.values()].map((rental) => {
+      const res = s.reservations.get(rental.reservation_id)!;
+      return { rental, res, status: rentalStatus(rental, res, now) };
+    });
+    const pickups = rows
+      .filter(
+        (x) =>
+          x.status === "READY" &&
+          x.res.pickup_branch === code &&
+          manilaDate(Date.parse(x.res.start)) === day,
+      )
+      .map((x) => summary(s, x.rental));
+    const returns = rows
+      .filter(
+        (x) =>
+          x.status === "RELEASED" &&
+          x.res.return_branch === code &&
+          manilaDate(Date.parse(x.res.end)) === day,
+      )
+      .map((x) => summary(s, x.rental));
+    const overdue = rows
+      .filter((x) => x.status === "OVERDUE" && x.res.return_branch === code)
+      .map((x) => ({
+        ...summary(s, x.rental),
+        hours_late_so_far: Math.ceil((now - Date.parse(x.res.end)) / HOUR),
+      }));
     return ok({
-      pickups: all
-        .filter(
-          (r) =>
-            status(r) === "CONFIRMED" &&
-            findVehicle(s, r.vehicle_id).branch === branch.name &&
-            manilaDate(Date.parse(r.start)) === today,
-        )
-        .map(item),
-      returns: all
-        .filter(
-          (r) =>
-            status(r) === "ACTIVE" &&
-            r.return_branch === branch.name &&
-            manilaDate(Date.parse(r.end)) === today,
-        )
-        .map(item),
-      overdue: all
-        .filter(
-          (r) => status(r) === "OVERDUE" && r.return_branch === branch.name,
-        )
-        .map(item),
+      branch: code,
+      date: day,
+      timezone: "Asia/Manila",
+      pickups,
+      returns,
+      overdue,
+      counts: {
+        pickups: pickups.length,
+        returns: returns.length,
+        overdue: overdue.length,
+      },
+    });
+  },
+
+  "GET /rentals": (ctx) => {
+    const user = requireUser(ctx, ...DESK);
+    const reservationId = ctx.query.reservation_id;
+    if (!reservationId) {
+      throw fieldError(
+        "reservation_id is required.",
+        "reservation_id",
+        "required",
+      );
+    }
+    const items = [...ctx.state.rentals.values()]
+      .filter((r) => r.reservation_id === reservationId)
+      .filter((r) => {
+        try {
+          loadRental(ctx, user, r.rental_id);
+          return true;
+        } catch {
+          return false; // not yours: the list is simply empty
+        }
+      })
+      .map((r) => summary(ctx.state, r));
+    return ok({ items });
+  },
+
+  "GET /rentals/{id}": (ctx) => {
+    const user = requireUser(ctx, ...DESK);
+    const { rental, res } = loadRental(ctx, user, ctx.params.id);
+    const detail: Rental = {
+      ...summary(ctx.state, rental),
+      customer_id: res.customer_id,
+      released_at: rental.released_at,
+      release_odometer_km: rental.release_odometer_km,
+      release_fuel: rental.release_fuel,
+      overdue_at:
+        rentalStatus(rental, res, ctx.state.now()) === "OVERDUE"
+          ? res.end
+          : null,
+      returned_at: rental.returned_at,
+      actual_return_branch: rental.actual_return_branch,
+      return_odometer_km: rental.return_odometer_km,
+      return_fuel: rental.return_fuel,
+      hours_late: rental.hours_late,
+      dropoff_pending: rental.dropoff_pending,
+      return_invoice_id: rental.return_invoice_id,
+      photos: rental.photos.map((p) => ({
+        phase: p.phase,
+        angle: p.angle,
+        url: `https://uploads.example.test/${p.key}?signature=mock`,
+      })),
+      damage_report: rental.damage_report,
+    };
+    return ok(detail);
+  },
+
+  "POST /rentals/{id}/photos/presigned-url": (ctx) => {
+    const user = requireUser(ctx, ...DESK);
+    const { rental } = loadRental(ctx, user, ctx.params.id);
+    const b = parse(z.object({ content_type: z.enum(IMAGE_TYPES) }), ctx.body);
+    const ext = b.content_type.split("/")[1].replace("jpeg", "jpg");
+    const key = `rentals/${rental.rental_id}/${crypto.randomUUID()}.${ext}`;
+    return ok({
+      url: "https://uploads.example.test/",
+      fields: { key, policy: "mock", signature: "mock" },
+      key,
+      expires_in: 300,
     });
   },
 
   "POST /rentals/{id}/release": (ctx) => {
-    const user = requireUser(ctx, "branch_staff");
+    const user = requireUser(ctx, ...DESK);
     const key = requireKey(ctx);
     const b = parse(
-      z.object({ photos: z.array(z.string()).optional() }),
+      z.object({
+        odometer_km: z.number().int().nonnegative(),
+        fuel: z.enum(FUEL_LEVELS),
+        photos: z.array(photoRef).max(12),
+      }),
       ctx.body,
     );
     const replay = replayFor(ctx, user, key, b);
     if (replay) return replay;
     const s = ctx.state;
-    const r = loadReservation(ctx, user, ctx.params.id);
-    const v = findVehicle(s, r.vehicle_id);
-    checkBranchScope(user, v);
-    const st = effectiveStatus(r, s.now());
-    if (st !== "CONFIRMED") {
-      throw new Fail(
-        409,
-        "Cannot release",
-        `A ${st.toLowerCase()} reservation cannot be released.`,
-      );
-    }
-    const customer = s.users.find((u) => u.user_id === r.customer_id);
-    const missing: string[] = [];
-    if (customer?.licence?.status !== "VERIFIED") missing.push("licence");
-    if (s.invoices.get(r.invoice_id)?.status !== "PAID")
-      missing.push("payment");
-    if (!b.photos?.length) missing.push("photos");
-    if (missing.length)
-      throw new Fail(422, "Cannot release yet", "Some checks are not done.", {
-        missing,
+    const { rental, res, vehicle } = loadRental(ctx, user, ctx.params.id);
+    if (rental.status !== "READY" || res.status !== "CONFIRMED") {
+      throw new Fail(409, "Rental is not ready", "", {
+        rental_status: rentalStatus(rental, res, s.now()),
       });
-    r.status = "ACTIVE";
-    v.status = "RENTED";
+    }
+    const errors: ProblemError[] = [];
+    const customer = s.users.find((u) => u.user_id === res.customer_id);
+    if (customer?.licence?.status !== "VERIFIED") {
+      errors.push({ code: "LICENCE_NOT_VERIFIED" });
+    }
+    const inv = s.invoices.get(res.invoice_id);
+    if (inv?.status !== "PAID") {
+      errors.push({ code: "INVOICE_NOT_PAID", invoice_status: inv?.status });
+    }
+    errors.push(
+      ...photoErrors(
+        rental.rental_id,
+        b.photos,
+        PICKUP_ANGLES,
+        "PICKUP_PHOTOS_MISSING",
+      ),
+    );
+    if (
+      (vehicle.status !== "AVAILABLE" && vehicle.status !== "RESERVED") ||
+      vehicle.pms_status === "DUE"
+    ) {
+      errors.push({
+        code: "VEHICLE_NOT_RELEASABLE",
+        vehicle_status: vehicle.status,
+        pms_status: vehicle.pms_status,
+      });
+    }
+    if (b.odometer_km < vehicle.odometer_km) {
+      errors.push({
+        code: "ODOMETER_BELOW_RECORD",
+        recorded_odometer_km: vehicle.odometer_km,
+      });
+    }
+    if (errors.length) throw rules("Release requirements not met", errors);
+    const at = toIso(s.now());
+    rental.status = "RELEASED";
+    rental.released_at = at;
+    rental.release_odometer_km = b.odometer_km;
+    rental.release_fuel = b.fuel;
+    rental.photos.push(
+      ...b.photos.map((p) => ({ phase: "PICKUP" as const, ...p })),
+    );
+    res.status = "ACTIVE";
+    vehicle.status = "RENTED";
+    vehicle.odometer_km = b.odometer_km;
     return remember(
       ctx,
       user,
       key,
       b,
       ok({
-        reservation_id: r.id,
-        status: "ACTIVE",
-        released_at: toIso(s.now()),
+        rental_id: rental.rental_id,
+        status: "RELEASED",
+        released_at: at,
+        vehicle_id: vehicle.id,
+        odometer_km: b.odometer_km,
+        fuel: b.fuel,
+        photos: b.photos.length,
       }),
     );
   },
 
   "POST /rentals/{id}/return": (ctx) => {
-    const user = requireUser(ctx, "branch_staff");
+    const user = requireUser(ctx, ...DESK);
     const key = requireKey(ctx);
     const b = parse(
       z.object({
-        odometer: z.number().nonnegative(),
+        odometer_km: z.number().int().nonnegative(),
         fuel: z.enum(FUEL_LEVELS),
-        photos: z.array(z.string()),
+        return_branch: branchEnum,
+        photos: z.array(photoRef).max(12),
         damage: z
           .object({
-            description: z.string().min(1),
-            photos: z.array(z.string()).optional(),
+            severity: z.enum(["MINOR", "MODERATE", "SEVERE"]),
+            notes: z.string().min(3).max(2000),
+            photos: z.array(photoRef).max(6).optional(),
           })
-          .optional(),
+          .nullish(),
       }),
       ctx.body,
     );
     const replay = replayFor(ctx, user, key, b);
     if (replay) return replay;
     const s = ctx.state;
-    const r = loadReservation(ctx, user, ctx.params.id);
-    const v = findVehicle(s, r.vehicle_id);
-    checkBranchScope(user, v);
-    const now = s.now();
-    const st = effectiveStatus(r, now);
-    if (st !== "ACTIVE" && st !== "OVERDUE") {
+    const { rental, res, vehicle } = loadRental(ctx, user, ctx.params.id);
+    // A desk agent can only return a car to their own branch.
+    if (
+      user.roles.includes("branch_staff") &&
+      b.return_branch !== user.branch
+    ) {
       throw new Fail(
-        409,
-        "Cannot take the return",
-        `A ${st.toLowerCase()} reservation is not out on rental.`,
+        403,
+        "Not allowed",
+        "Use your own branch as return_branch.",
       );
     }
-    if (b.odometer < v.odometer_km) {
-      throw fieldError(
-        "The odometer is lower than before the rental.",
-        "odometer",
-        "lower than the last reading",
-      );
-    }
-    // BR2: every started hour late is charged at the class rate. The mock stands in for the server.
-    const endMs = Date.parse(r.end);
-    const hoursLate = now > endMs ? Math.ceil((now - endMs) / HOUR) : 0;
-    const rate = PENALTY_PER_HOUR[v.vehicle_class];
-    const penalty = hoursLate * rate;
-    const inv = s.invoices.get(r.invoice_id)!;
-    if (penalty > 0) {
-      (inv.lines ??= []).push({
-        label: `Late return, ${hoursLate} ${hoursLate === 1 ? "hour" : "hours"} at ${money(rate)} an hour`,
-        amount: penalty,
+    const now = s.now();
+    if (rental.status !== "RELEASED") {
+      throw new Fail(409, "Rental is not out", "", {
+        rental_status: rentalStatus(rental, res, now),
       });
-      inv.amount += penalty;
-      inv.status = "PENDING"; // balance due
-      inv.paid_at = null;
     }
-    r.status = "COMPLETED";
-    v.status = "AVAILABLE";
-    v.odometer_km = b.odometer;
+    const errors: ProblemError[] = [];
+    if (b.odometer_km < (rental.release_odometer_km ?? 0)) {
+      errors.push({
+        code: "ODOMETER_BELOW_RELEASE",
+        release_odometer_km: rental.release_odometer_km,
+      });
+    }
+    errors.push(
+      ...photoErrors(
+        rental.rental_id,
+        b.photos,
+        PICKUP_ANGLES,
+        "RETURN_PHOTOS_MISSING",
+      ),
+    );
+    if (errors.length) throw rules("Return requirements not met", errors);
+
+    // BR2: every started hour late is charged at the class rate. The mock stands in for the server.
+    const endMs = Date.parse(res.end);
+    const hoursLate = now > endMs ? Math.ceil((now - endMs) / HOUR) : 0;
+    const rate = PENALTY_PER_HOUR[vehicle.vehicle_class];
+    let returnInvoice: Invoice | null = null;
+    if (hoursLate > 0) {
+      // A second invoice (kind RETURN); the booking invoice never changes (D-33).
+      returnInvoice = makeInvoice(s, {
+        invoice_id: crypto.randomUUID(),
+        reservation_id: res.id,
+        kind: "RETURN",
+        lines: [
+          {
+            id: newLineId(s),
+            code: "PENALTY",
+            quantity: hoursLate,
+            unit_amount: rate,
+            amount: hoursLate * rate,
+            hours_late: hoursLate,
+          },
+        ],
+      });
+    }
+    const dropoffPending = b.return_branch !== res.pickup_branch;
+    const damageId = b.damage ? crypto.randomUUID() : null;
+    rental.status = "RETURNED";
+    rental.returned_at = toIso(now);
+    rental.actual_return_branch = b.return_branch;
+    rental.return_odometer_km = b.odometer_km;
+    rental.return_fuel = b.fuel;
+    rental.hours_late = hoursLate;
+    rental.dropoff_pending = dropoffPending;
+    rental.return_invoice_id = returnInvoice?.invoice_id ?? null;
+    rental.photos.push(
+      ...b.photos.map((p) => ({ phase: "RETURN" as const, ...p })),
+    );
+    if (b.damage && damageId) {
+      rental.damage_report = {
+        id: damageId,
+        severity: b.damage.severity,
+        notes: b.damage.notes,
+      };
+      rental.photos.push(
+        ...(b.damage.photos ?? []).map((p) => ({
+          phase: "DAMAGE" as const,
+          ...p,
+        })),
+      );
+    }
+    res.status = "COMPLETED";
+    vehicle.status = "AVAILABLE";
+    vehicle.odometer_km = b.odometer_km;
+    vehicle.branch = b.return_branch;
     return remember(
       ctx,
       user,
       key,
       b,
       ok({
-        reservation_id: r.id,
-        status: "COMPLETED",
+        rental_id: rental.rental_id,
+        status: "RETURNED",
         returned_at: toIso(now),
-        penalty,
-        invoice_id: r.invoice_id,
-        damage_reported: !!b.damage,
+        return_branch: b.return_branch,
+        odometer_km: b.odometer_km,
+        fuel: b.fuel,
+        hours_late: hoursLate,
+        dropoff_pending: dropoffPending,
+        damage_report_id: damageId,
+        return_invoice: returnInvoice && {
+          invoice_id: returnInvoice.invoice_id,
+          amount: returnInvoice.amount,
+          status: returnInvoice.status,
+          lines: returnInvoice.lines,
+        },
       }),
     );
   },
 
+  "GET /admin/dlq": (ctx) => {
+    requireUser(ctx, "it_admin");
+    return ok({
+      items: DLQ_QUEUES.map((queue) => ({
+        queue,
+        depth: ctx.state.dlq.filter((m) => m.queue === queue).length,
+      })),
+    });
+  },
+
+  "GET /admin/dlq/{queue}/messages": (ctx) => {
+    requireUser(ctx, "it_admin");
+    const queue = dlqQueue(ctx.params.queue);
+    const q = parse(
+      z.object({
+        limit: z.coerce.number().int().min(1).max(100).default(20),
+        offset: z.coerce.number().int().min(0).default(0),
+      }),
+      Object.fromEntries(
+        Object.entries(ctx.query).filter(
+          ([k]) => k === "limit" || k === "offset",
+        ),
+      ),
+    );
+    if (q.offset + q.limit > 500)
+      throw new Fail(422, "offset + limit must be at most 500");
+    const all = ctx.state.dlq.filter((m) => m.queue === queue);
+    const next = q.offset + q.limit;
+    return ok({
+      queue,
+      items: all.slice(q.offset, next),
+      next_offset: next < all.length ? next : null,
+    });
+  },
+
+  "POST /admin/dlq/{queue}/replay": (ctx) => {
+    requireUser(ctx, "it_admin");
+    const queue = dlqQueue(ctx.params.queue);
+    const b = parse(z.object({ message_id: z.string().min(1) }), ctx.body);
+    const i = ctx.state.dlq.findIndex(
+      (m) => m.queue === queue && m.message_id === b.message_id,
+    );
+    if (i < 0) throw new Fail(404, "Message not found in this queue");
+    ctx.state.dlq.splice(i, 1); // the consumer works through it; a real one may fail again
+    return ok({
+      replayed: true,
+      message_id: b.message_id,
+      queue: queue.replace(/\.dlq$/, ""),
+    });
+  },
+
+  "GET /reports/dashboard": (ctx) => {
+    requireUser(ctx, "owner_admin");
+    const q = parse(
+      z.object({
+        from: calendarDate,
+        to: calendarDate,
+        branch: branchEnum.optional(),
+      }),
+      ctx.query,
+    );
+    checkPeriod(q.from, q.to);
+    return ok(dashboard(ctx.state, q.from, q.to, q.branch ?? null));
+  },
+
+  "GET /reports/fleet-status": (ctx) => {
+    requireUser(ctx, "owner_admin", "fleet_admin");
+    return ok({ items: fleetStatus(ctx.state.vehicles) });
+  },
+
+  "GET /reports/export.csv": (ctx) => {
+    requireUser(ctx, "owner_admin");
+    const q = parse(
+      z.object({
+        type: z.enum(["bookings", "payments"]),
+        from: calendarDate,
+        to: calendarDate,
+      }),
+      ctx.query,
+    );
+    checkPeriod(q.from, q.to);
+    return ok(exportCsv(ctx.state, q.type, q.from, q.to), 200, {
+      "content-type": "text/csv; charset=utf-8",
+      "content-disposition": `attachment; filename="yb-${q.type}-${q.from}_${q.to}.csv"`,
+    });
+  },
+
   "GET /vehicles/{id}/maintenance": (ctx) => {
-    requireUser(ctx, "fleet_admin", "owner_admin", "branch_staff");
-    const v = findVehicle(ctx.state, ctx.params.id);
+    requireUser(ctx, "branch_staff", "fleet_admin", "owner_admin");
     return ok(
-      ctx.state.maintenance
-        .filter((m) => m.vehicle_id === v.id)
-        .sort((a, b) => b.performed_on.localeCompare(a.performed_on)),
+      maintenanceView(ctx.state, findVehicle(ctx.state, ctx.params.id)),
     );
   },
 
   "POST /vehicles/{id}/maintenance": (ctx) => {
-    requireUser(ctx, "fleet_admin");
+    const user = requireUser(ctx, "fleet_admin");
     const v = findVehicle(ctx.state, ctx.params.id);
     const b = parse(
       z.object({
-        kind: z.enum(MAINTENANCE_KINDS),
-        performed_on: calendarDate,
-        odometer_km: z.number().nonnegative(),
-        notes: z.string().optional(),
+        odometer_km: z.number().int().nonnegative().nullish(),
+        notes: z.string().max(1000).nullish(),
       }),
       ctx.body,
     );
-    const rec: MaintenanceRecord = {
-      id: `mt-${crypto.randomUUID()}`,
-      vehicle_id: v.id,
-      kind: b.kind,
-      performed_on: b.performed_on,
-      odometer_km: b.odometer_km,
-      notes: b.notes ?? "",
-    };
-    ctx.state.maintenance.push(rec);
-    if (b.kind === "PMS") {
-      v.pms_status = "OK";
-      v.km_since_pms = 0;
+    // Omit the odometer to use the current one; below it is 422.
+    const odometer = b.odometer_km ?? v.odometer_km;
+    if (odometer < v.odometer_km) {
+      throw fieldError(
+        "The odometer is lower than the current reading.",
+        "odometer_km",
+        "lower than the current odometer",
+      );
     }
-    return ok(rec, 201);
+    const s = ctx.state;
+    s.maintenance.push({
+      id: Math.max(0, ...s.maintenance.map((m) => m.id)) + 1,
+      vehicle_id: v.id,
+      kind: "PMS",
+      odometer_km: odometer,
+      notes: b.notes ?? null,
+      recorded_by: user.user_id,
+      performed_at: toIso(s.now()),
+    });
+    v.odometer_km = odometer;
+    v.odometer_at_last_pms = odometer;
+    v.since_pms_km = 0;
+    v.pms_status = "OK";
+    return ok(maintenanceView(s, v), 201);
   },
 };
+
+function maintenanceView(s: MockState, v: Vehicle): Maintenance {
+  const atPms = v.odometer_at_last_pms ?? 0;
+  return {
+    vehicle_id: v.id,
+    odometer_km: v.odometer_km,
+    odometer_at_last_pms: atPms,
+    since_pms_km: v.since_pms_km ?? 0,
+    pms_status: v.pms_status ?? "OK",
+    next_pms_due_at_km: atPms + PMS_INTERVAL_KM,
+    records: s.maintenance
+      .filter((m) => m.vehicle_id === v.id)
+      .sort((a, b) => b.performed_at.localeCompare(a.performed_at))
+      .map((m) => ({
+        id: m.id,
+        kind: m.kind,
+        odometer_km: m.odometer_km,
+        notes: m.notes,
+        recorded_by: m.recorded_by,
+        performed_at: m.performed_at,
+      })),
+  };
+}

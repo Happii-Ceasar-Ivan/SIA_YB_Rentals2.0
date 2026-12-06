@@ -51,4 +51,20 @@ describe("SiteGantry", () => {
     expect(button).toHaveAttribute("aria-expanded", "false");
     expect(button).toHaveFocus();
   });
+
+  it("closes on a click outside the nav, not on a click inside it", async () => {
+    const user = userEvent.setup();
+    render(
+      <>
+        <SiteGantry />
+        <p>Page text</p>
+      </>,
+    );
+    const button = screen.getByRole("button", { name: "Menu" });
+    await user.click(button);
+    await user.click(screen.getByRole("list"));
+    expect(button).toHaveAttribute("aria-expanded", "true");
+    await user.click(screen.getByText("Page text"));
+    expect(button).toHaveAttribute("aria-expanded", "false");
+  });
 });

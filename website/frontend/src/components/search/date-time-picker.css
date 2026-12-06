@@ -1,0 +1,269 @@
+/* Date-time picker (search form and home panel). Tokens only. Ink and neutral:
+   red stays with the Reserve / Find a car buttons (DESIGN.md). */
+
+.dtp {
+  position: relative;
+  display: grid;
+  align-content: start;
+  gap: var(--s-1);
+  min-width: 0;
+}
+.dtp-label {
+  font: 600 var(--type-field-label-size) / 1.2 var(--font-sign);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+}
+
+.dtp-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2);
+  width: 100%;
+  min-width: 0;
+  min-height: var(--target-min);
+  padding: 9px 10px;
+  background: var(--white);
+  color: var(--ink);
+  border: 1px solid var(--control-edge);
+  border-radius: var(--r-control);
+  font: 500 1rem / 1.3 var(--font-body);
+  text-align: left;
+  cursor: pointer;
+}
+.dtp-trigger[aria-expanded="true"] {
+  border-color: var(--ink);
+}
+.dtp-trigger[data-invalid] {
+  border-color: var(--signal-red);
+}
+.dtp-value[data-empty="true"] {
+  color: var(--ink-muted);
+}
+.dtp-icon {
+  flex: none;
+  color: var(--ink-muted);
+}
+
+/* ---------- popover ---------- */
+.dtp-pop {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + var(--s-1));
+  left: 0;
+  width: 22rem;
+  max-width: calc(100vw - 2 * var(--s-3));
+  padding: var(--s-3);
+  background: var(--white);
+  color: var(--ink);
+  border: 1px solid var(--ink);
+  border-radius: var(--r-panel);
+  box-shadow: var(--shadow-button);
+  font: 400 var(--type-body-app-size) / 1.3 var(--font-body);
+  text-transform: none;
+  letter-spacing: 0;
+  animation: dtp-pop-in 160ms var(--ease-out);
+}
+.dtp-pop.dtp-flip {
+  left: auto;
+  right: 0;
+}
+.dtp-scrim {
+  display: none;
+}
+@keyframes dtp-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+.dtp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2);
+  margin-bottom: var(--s-2);
+}
+.dtp-month {
+  font: 700 var(--type-title-size) / 1.05 var(--font-sign);
+  letter-spacing: 0.01em;
+  text-transform: uppercase;
+}
+.dtp-nav {
+  display: inline-grid;
+  place-items: center;
+  width: var(--target-min);
+  height: var(--target-min);
+  padding: 0;
+  background: var(--white);
+  color: var(--ink);
+  border: 1px solid var(--ink);
+  border-radius: var(--r-control);
+  cursor: pointer;
+}
+.dtp-nav:hover {
+  background: var(--pylon-face-shade);
+}
+.dtp-nav[aria-disabled="true"] {
+  color: var(--control-edge);
+  border-color: var(--hairline-light);
+  background: var(--white);
+  cursor: default;
+}
+
+/* ---------- month grid ---------- */
+.dtp-grid {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  animation: dtp-month-in 160ms var(--ease-out);
+}
+@keyframes dtp-month-in {
+  from {
+    opacity: 0.35;
+    transform: translateY(3px);
+  }
+}
+.dtp-grid th {
+  padding: var(--s-1) 0;
+  color: var(--ink-muted);
+  font: 600 var(--type-field-label-size) / 1.2 var(--font-sign);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.dtp-grid td {
+  padding: 1px;
+  text-align: center;
+}
+.dtp-day {
+  display: block;
+  width: 100%;
+  min-height: var(--target-min);
+  padding: 0;
+  background: transparent;
+  color: var(--ink);
+  border: 0;
+  border-radius: var(--r-control);
+  font: 500 1rem / 1 var(--font-body);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background 150ms var(--ease-out);
+}
+.dtp-day:hover {
+  background: var(--pylon-face-shade);
+}
+.dtp-day:focus-visible {
+  outline-offset: -3px;
+}
+.dtp-day[data-today] {
+  box-shadow: inset 0 -3px 0 var(--ink);
+}
+.dtp-day[aria-disabled="true"] {
+  color: var(--control-edge);
+  text-decoration: line-through;
+  cursor: default;
+}
+.dtp-day[aria-disabled="true"]:hover {
+  background: transparent;
+}
+td[aria-selected="true"] .dtp-day {
+  background: var(--ink);
+  color: var(--white);
+}
+
+/* ---------- time and Done ---------- */
+.dtp-time {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "label label"
+    "select done";
+  gap: var(--s-1) var(--s-2);
+  margin-top: var(--s-3);
+  padding-top: var(--s-3);
+  border-top: 1px solid var(--hairline-light);
+}
+.dtp-time label {
+  grid-area: label;
+  font: 600 var(--type-field-label-size) / 1.2 var(--font-sign);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+}
+.dtp-time select {
+  grid-area: select;
+  width: 100%;
+  min-width: 0;
+  min-height: var(--target-min);
+  padding: 9px 10px;
+  background: var(--white);
+  color: var(--ink);
+  border: 1px solid var(--control-edge);
+  border-radius: var(--r-control);
+  font: 500 1rem / 1.3 var(--font-body);
+}
+.dtp-time select:disabled {
+  background: var(--pylon-face-shade);
+  color: var(--ink-muted);
+}
+.dtp-done {
+  grid-area: done;
+  min-height: var(--target-min);
+  padding: 8px var(--s-4);
+  background: var(--ink);
+  color: var(--white);
+  border: 1px solid var(--ink);
+  border-radius: var(--r-control);
+  font: 600 var(--type-sign-label-size) / 1.1 var(--font-sign);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.dtp-done:hover {
+  background: var(--asphalt-panel);
+}
+
+/* ---------- phones: bottom sheet ---------- */
+@media (max-width: 640px) {
+  .dtp-scrim {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 19;
+    background: rgb(21 24 28 / 0.5);
+    animation: dtp-fade-in 160ms var(--ease-out);
+  }
+  .dtp-pop,
+  .dtp-pop.dtp-flip {
+    position: fixed;
+    z-index: 20;
+    inset: auto 0 0 0;
+    width: auto;
+    max-width: none;
+    max-height: 90dvh;
+    overflow-y: auto;
+    padding: var(--s-3) var(--s-3) var(--s-4);
+    border-width: 1px 0 0;
+    border-radius: var(--r-plate) var(--r-plate) 0 0;
+    animation: dtp-sheet-in 200ms var(--ease-out);
+  }
+}
+@keyframes dtp-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes dtp-sheet-in {
+  from {
+    transform: translateY(100%);
+  }
+}
+
+.dtp-error {
+  color: var(--problem-ink);
+  font: 400 var(--type-small-size) / 1.4 var(--font-body);
+  letter-spacing: 0;
+  text-transform: none;
+}

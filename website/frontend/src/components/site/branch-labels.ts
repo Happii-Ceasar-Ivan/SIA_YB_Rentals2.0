@@ -1,11 +1,11 @@
-// The API's branch value is the key (B1 answer: "Quezon City", "Makati", "NAIA Terminal 3").
-// These longer names are UI labels only (SRS §1). Unknown values show as sent.
+// The branch code is the key everywhere (D-24): QC, MKT, NAIA. The API's `name` is a plain
+// display value; these longer names are UI labels only (SRS §1). Unknown values show as sent.
 const LABELS: Record<string, string> = {
-  "Quezon City": "PUPQC Campus Hub",
-  Makati: "Makati Business District",
-  "NAIA Terminal 3": "NAIA Terminal 3 Office",
+  QC: "PUPQC Campus Hub",
+  MKT: "Makati Business District",
+  NAIA: "NAIA Terminal 3 Office",
 };
 
-export function branchLabel(apiName: string): string {
-  return LABELS[apiName] ?? apiName;
+export function branchLabel(code: string): string {
+  return LABELS[code] ?? code;
 }

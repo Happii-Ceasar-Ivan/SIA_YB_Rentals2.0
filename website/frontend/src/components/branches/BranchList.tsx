@@ -21,7 +21,7 @@ function BranchBlock({ branch }: { branch: Branch }) {
   // The OSM embed loads only on request: it is heavy (about 1 s of script on a
   // phone) and nothing is sent to openstreetmap.org until the visitor asks.
   const [showMap, setShowMap] = useState(false);
-  const label = branchLabel(branch.name);
+  const label = branchLabel(branch.code);
   const headingId = `branch-${branch.code}`;
   return (
     <article className="branch" aria-labelledby={headingId}>
@@ -153,7 +153,7 @@ export function BranchList() {
       aria-busy={branches.status === "loading"}
     >
       {branches.status === "ready" ? (
-        branches.data.map((b) => <BranchBlock key={b.id} branch={b} />)
+        branches.data.map((b) => <BranchBlock key={b.code} branch={b} />)
       ) : (
         <>
           <Placeholder />

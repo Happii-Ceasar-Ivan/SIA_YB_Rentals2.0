@@ -1,0 +1,285 @@
+/* /cars/[id]: the Car step's second half. Tokens only. */
+
+.vd {
+  display: grid;
+  grid-template-columns: 9.5rem minmax(0, 1fr);
+  gap: var(--s-6);
+  align-items: start;
+  max-width: var(--container);
+  margin: 0 auto;
+  padding: var(--padt) var(--gut) var(--padb);
+}
+.vd-body {
+  display: grid;
+  gap: var(--s-5);
+  min-width: 0;
+}
+.vd-body h1 {
+  margin: 0;
+  font: 700 var(--type-headline-size) / 1 var(--font-sign);
+  text-transform: uppercase;
+}
+.vd-h2 {
+  margin: 0;
+  font: 700 var(--type-title-size) / 1.05 var(--font-sign);
+  letter-spacing: 0.01em;
+  text-transform: uppercase;
+}
+.vd-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr));
+  gap: var(--s-4);
+  align-items: start;
+}
+@media (max-width: 960px) {
+  .vd {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--s-4);
+  }
+}
+
+/* One quiet entrance when the panels appear (transform and opacity only). */
+@media (prefers-reduced-motion: no-preference) {
+  .vd-panel {
+    animation: vd-in 180ms ease-out both;
+  }
+  .vd-quote {
+    animation-delay: 60ms;
+  }
+}
+@keyframes vd-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+/* ---------- the car (light face) ---------- */
+.vd-car {
+  display: grid;
+  gap: var(--s-3);
+  padding: var(--s-5);
+  background: var(--pylon-face);
+  color: var(--ink);
+  border: 1px solid var(--hairline-light);
+  border-radius: var(--r-panel);
+}
+.vd-car p {
+  margin: 0;
+}
+.vd-car-art {
+  width: min(100%, 16rem);
+  height: auto;
+}
+.vd-plate {
+  display: inline-block;
+  padding: 2px var(--s-2);
+  background: var(--white);
+  color: var(--ink);
+  border: 1px solid var(--ink);
+  border-radius: var(--r-tag);
+  font: 600 var(--type-sign-label-size) / 1.1 var(--font-sign);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.vd-facts {
+  display: grid;
+  gap: var(--s-3);
+  margin: 0;
+  font-size: var(--type-body-app-size);
+}
+.vd-facts dt {
+  color: var(--ink-muted);
+  font: 600 var(--type-field-label-size) / 1.2 var(--font-sign);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.vd-facts dd {
+  margin: 0;
+}
+
+/* ---------- the quote (asphalt panel, lit numerals) ---------- */
+.vd-quote {
+  display: grid;
+  gap: var(--s-3);
+  padding: var(--s-5);
+  background: var(--asphalt-panel);
+  color: var(--on-dark);
+  border: 1px solid var(--seam);
+  border-radius: var(--r-panel);
+}
+.vd-quote .vd-h2 {
+  color: var(--on-dark);
+}
+.vd-lines {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.vd-lines li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-4);
+  padding-block: var(--s-3);
+  border-bottom: 1px solid var(--board-rule);
+}
+.vd-line-text {
+  display: grid;
+  gap: 2px;
+}
+.vd-line-label {
+  font: 600 var(--type-sign-label-size) / 1.1 var(--font-sign);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.vd-line-note {
+  color: var(--on-dark-muted);
+  font-size: var(--type-small-size);
+}
+.vd-amount {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--s-2);
+  white-space: nowrap;
+}
+.vd-cur {
+  color: var(--on-dark-muted);
+  font: 600 var(--type-sign-label-size) / 1 var(--font-sign);
+  letter-spacing: 0.04em;
+}
+.vd-tbd {
+  color: var(--on-dark-muted);
+  font: 600 var(--type-sign-label-size) / 1.1 var(--font-sign);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.vd-total {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s-4);
+  margin: 0;
+}
+.vd-total-label {
+  font: 700 var(--type-title-size) / 1.05 var(--font-sign);
+  letter-spacing: 0.01em;
+  text-transform: uppercase;
+}
+.vd-fine {
+  margin: 0;
+  color: var(--on-dark-muted);
+  font-size: var(--type-small-size);
+}
+.vd-actions .vd-fine,
+.vd-plain .vd-fine {
+  color: var(--ink-muted);
+}
+.vd-actions .vd-fine a {
+  color: var(--ink);
+}
+/* Inside a problem notice (light ground): the dark-surface grey fails contrast. */
+.problem .vd-fine {
+  color: var(--problem-ink);
+}
+
+/* ---------- actions ---------- */
+.vd-actions,
+.vd-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-3);
+}
+.vd-actions-row {
+  margin: var(--s-3) 0 0;
+}
+.vd-reserve {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  padding: 14px var(--s-5);
+  background: var(--signal-red);
+  color: var(--white);
+  border: 0;
+  border-radius: var(--r-control);
+  box-shadow: var(--shadow-button);
+  font: 700 var(--type-button-label-size) / 1 var(--font-sign);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    background 150ms ease-out,
+    transform 150ms ease-out;
+}
+.vd-reserve:hover {
+  background: var(--signal-red-press);
+}
+.vd-reserve:active {
+  transform: translateY(1px);
+}
+.vd-reserve:disabled {
+  background: var(--ink-muted);
+  opacity: 0.45;
+  box-shadow: none;
+  cursor: not-allowed;
+}
+.vd-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--target-min);
+  padding: 8px var(--s-3);
+  background: var(--white);
+  color: var(--ink);
+  border: 1px solid var(--ink);
+  border-radius: var(--r-control);
+  font: 600 var(--type-sign-label-size) / 1.1 var(--font-sign);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  text-decoration: none;
+  cursor: pointer;
+}
+.vd-secondary:hover {
+  background: var(--pylon-face-shade);
+}
+
+.vd-plain {
+  display: grid;
+  gap: var(--s-2);
+  padding: var(--s-5);
+  background: var(--pylon-face);
+  border: 1px solid var(--hairline-light);
+  border-radius: var(--r-panel);
+}
+.vd-plain p {
+  margin: 0;
+}
+
+/* ---------- skeleton ---------- */
+.vd-bar {
+  display: block;
+  height: 1rem;
+  background: var(--hairline-light);
+  border-radius: var(--r-tag);
+}
+.vd-quote .vd-bar {
+  background: var(--seam);
+}
+.vd-bar-car {
+  width: 12rem;
+  height: 4.5rem;
+}
+.vd-bar-title {
+  width: 9rem;
+  height: 1.5rem;
+}
+.vd-bar-text {
+  width: 14rem;
+}
+.vd-bar-line {
+  width: 100%;
+}
