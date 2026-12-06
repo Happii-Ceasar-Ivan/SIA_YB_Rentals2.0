@@ -3,7 +3,7 @@ import sqlite3
 import pytest
 
 from tools.legacy_import import map_branch, map_class, map_status
-from tools.make_synthetic_legacy import build
+from tools.make_synthetic_legacy import SCHEMA, build
 
 
 def test_branch_mapping():
@@ -31,6 +31,7 @@ def test_unknown_raises(fn, val):
         fn(val)
 
 
+@pytest.mark.skipif(not SCHEMA.exists(), reason="legacy course schema (git-ignored YB_RENTALS/ folder) is not in this checkout, e.g. on GitHub CI")
 def test_synthetic_legacy_builds(tmp_path):
     out = tmp_path / "legacy.db"
     build(str(out))
