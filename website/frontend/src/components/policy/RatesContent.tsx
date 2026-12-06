@@ -1,11 +1,13 @@
 "use client";
 
 import Link from "next/link";
+import { branchLabel } from "@/components/site/branch-labels";
 import { LoadProblem } from "@/components/site/LoadProblem";
 import { RATES_ERROR, useRateCard } from "@/components/site/data";
 import { formatPeso } from "@/components/site/format";
 import { BookingSteps } from "./BookingSteps";
-import { CLASS_NAME, Ladder } from "./Ladder";
+import { CLASS_NAME } from "@/components/home/classes";
+import { Ladder } from "./Ladder";
 import { PolicyHead } from "./PolicyHead";
 import { RateBoard } from "./RateBoard";
 import { SectionNav, type NavItem } from "./SectionNav";
@@ -274,18 +276,22 @@ export function RatesContent() {
                 picked it up at. That adds a drop-off fee.
               </p>
               <p>
-                {data ? (
-                  data.dropoff_fee !== null ? (
-                    <>The drop-off fee is PHP {formatPeso(data.dropoff_fee)}.</>
-                  ) : (
-                    "The fee is shown in your quote before you pay."
-                  )
-                ) : rates.status === "error" ? (
-                  "The fee is shown in your quote before you pay."
-                ) : (
-                  "Loading rates"
-                )}
+                {data || rates.status === "error"
+                  ? "The fee for your trip is shown in your quote before you pay."
+                  : "Loading rates"}
               </p>
+              {data && (
+                <ul>
+                  {data.dropoff_fees.map((d) => (
+                    <li key={`${d.from}-${d.to}`}>
+                      {branchLabel(d.from)} and {branchLabel(d.to)}:{" "}
+                      {d.fee === null
+                        ? "to be set"
+                        : `PHP ${formatPeso(d.fee)}`}
+                    </li>
+                  ))}
+                </ul>
+              )}
               <p className="policy-note">
                 More answers are in the{" "}
                 <Link href="/faq">questions and answers</Link>. Rules for

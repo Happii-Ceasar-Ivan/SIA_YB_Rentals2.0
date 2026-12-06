@@ -1,0 +1,200 @@
+/* /book/pay/[id] and /book/done/[id]. Layout and buttons come from payment.css (.pr-*). Tokens only. */
+
+.py-grid {
+  display: grid;
+  gap: var(--s-4);
+}
+.py-h2 {
+  margin: 0;
+  font: 700 var(--type-title-size) / 1.05 var(--font-sign);
+  letter-spacing: 0.01em;
+  text-transform: uppercase;
+}
+
+/* The booking: a light face. */
+.py-trip {
+  display: grid;
+  gap: var(--s-3);
+  padding: var(--s-5);
+  background: var(--pylon-face);
+  color: var(--ink);
+  border: 1px solid var(--hairline-light);
+  border-radius: var(--r-panel);
+}
+.py-art {
+  width: min(100%, 14rem);
+  height: auto;
+}
+.py-class {
+  margin: 0;
+  font: 700 var(--type-title-size) / 1.05 var(--font-sign);
+  letter-spacing: 0.01em;
+  text-transform: uppercase;
+}
+.py-facts {
+  display: grid;
+  gap: var(--s-3);
+  margin: 0;
+  font-size: var(--type-body-app-size);
+}
+.py-facts dt {
+  color: var(--ink-muted);
+  font: 600 var(--type-field-label-size) / 1.2 var(--font-sign);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.py-facts dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.py-ref {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: var(--type-small-size);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+/* The invoice: asphalt panel, lit numerals (server numbers only). */
+.py-bill {
+  display: grid;
+  gap: var(--s-3);
+  padding: var(--s-5);
+  background: var(--asphalt-panel);
+  color: var(--on-dark);
+  border: 1px solid var(--seam);
+  border-radius: var(--r-panel);
+}
+.py-lines {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.py-lines li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-4);
+  padding-block: var(--s-3);
+  border-bottom: 1px solid var(--board-rule);
+}
+.py-line-text {
+  display: grid;
+  gap: 2px;
+}
+.py-line-label {
+  font: 600 var(--type-sign-label-size) / 1.1 var(--font-sign);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.py-line-note {
+  color: var(--on-dark-muted);
+  font-size: var(--type-small-size);
+}
+.py-amount {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--s-2);
+  white-space: nowrap;
+}
+.py-cur,
+.py-tbd {
+  color: var(--on-dark-muted);
+  font: 600 var(--type-sign-label-size) / 1 var(--font-sign);
+  letter-spacing: 0.04em;
+}
+.py-tbd {
+  text-transform: uppercase;
+}
+.py-total {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s-4);
+  margin: 0;
+}
+.py-total-label {
+  font: 700 var(--type-title-size) / 1.05 var(--font-sign);
+  letter-spacing: 0.01em;
+  text-transform: uppercase;
+}
+.py-fine {
+  margin: 0;
+  color: var(--on-dark-muted);
+  font-size: var(--type-small-size);
+}
+
+/* The hold: clock in Barlow, plain words beside it. Not amber (it is not a server price). */
+.py-hold {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-4);
+  padding: var(--s-4) var(--s-5);
+  background: var(--asphalt);
+  color: var(--on-dark);
+  border: 1px solid var(--seam);
+  border-radius: var(--r-panel);
+}
+.py-clock {
+  font: 700 var(--type-numeral-display-size) / 0.9 var(--font-sign);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+}
+.py-hold p {
+  margin: 0;
+  max-width: 34ch;
+  color: var(--on-dark-muted);
+  font-size: var(--type-body-app-size);
+}
+.py-hold strong {
+  color: var(--on-dark);
+  font-weight: 600;
+}
+
+/* Done: the paid total as a lit numeral on asphalt. */
+.py-paid {
+  display: grid;
+  gap: var(--s-2);
+  padding: var(--s-5);
+  background: var(--asphalt-panel);
+  color: var(--on-dark);
+  border: 1px solid var(--seam);
+  border-left: 4px solid var(--lane-green-lit);
+  border-radius: var(--r-panel);
+}
+.py-paid p {
+  margin: 0;
+}
+.py-paid-label {
+  font: 600 var(--type-sign-label-size) / 1.1 var(--font-sign);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.py-skeleton {
+  display: grid;
+  gap: var(--s-3);
+  padding: var(--s-5);
+  background: var(--pylon-face);
+  border: 1px solid var(--hairline-light);
+  border-radius: var(--r-panel);
+}
+.py-bar {
+  display: block;
+  height: 1rem;
+  background: var(--hairline-light);
+  border-radius: var(--r-tag);
+}
+.py-bar:nth-child(2) {
+  width: 70%;
+}
+.py-bar:nth-child(3) {
+  width: 45%;
+}
+
+@media (max-width: 640px) {
+  .py-clock {
+    font-size: 2.3rem;
+  }
+}

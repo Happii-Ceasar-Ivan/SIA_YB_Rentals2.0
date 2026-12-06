@@ -7,6 +7,7 @@ import {
   newIdempotencyKey,
 } from "./client";
 import {
+  REQUEST_TIMEOUT_MS,
   httpTransport,
   type Transport,
   type TransportRequest,
@@ -20,12 +21,17 @@ const reserved = {
   start: "2026-12-10T10:00:00+08:00",
   end: "2026-12-12T10:00:00+08:00",
   invoice_id: "i-1",
+  pickup_branch: "QC",
+  return_branch: "QC",
+  lines: [{ code: "RENTAL", quantity: 2, unit_amount: 1500, amount: 3000 }],
+  dropoff_fee_pending: false,
+  hold_expires_at: "2026-12-04T09:15:00+08:00",
 };
 const body = {
   vehicle_id: 1,
   start: reserved.start,
   end: reserved.end,
-  return_branch: "Quezon City",
+  return_branch: "QC" as const,
 };
 
 function spy(
@@ -85,7 +91,7 @@ describe("errors", () => {
   });
 
   it("rejects a 2xx body that does not match the contract", async () => {
-    const { transport } = spy({ status: 200, body: [{ id: 1 }] });
+    const { transport } = spy({ status: 200, body: [{ code: "Makati" }] });
     const err = await createApiClient({ transport })
       .branches()
       .catch((e: unknown) => e);
@@ -126,7 +132,19 @@ describe("request headers", () => {
 
     const q = spy({
       status: 200,
-      body: { amount: 1, currency: "PHP", lines: [] },
+      body: {
+        vehicle_id: 1,
+        vehicle_class: "ECONOMY_SEDAN",
+        start: reserved.start,
+        end: reserved.end,
+        currency: "PHP",
+        days: 2,
+        pickup_branch: "QC",
+        return_branch: "QC",
+        lines: [],
+        amount: 1,
+        dropoff_fee_pending: false,
+      },
     });
     await createApiClient({ transport: q.transport }).quote(body);
     expect(q.seen[0].headers["Idempotency-Key"]).toBeUndefined();
@@ -141,13 +159,13 @@ describe("request headers", () => {
     await api.availability({
       start: "2026-12-10T10:00:00+08:00",
       end: "2026-12-11T10:00:00+08:00",
-      branch: "Makati",
+      branch: "MKT",
     });
     expect(seen[0].path).toBe("/vehicles/availability");
     expect(seen[0].query).toEqual({
       start: "2026-12-10T10:00:00+08:00",
       end: "2026-12-11T10:00:00+08:00",
-      branch: "Makati",
+      branch: "MKT",
       vehicle_class: undefined,
     });
     await api.availability({ start: "a", end: "b" }).catch(() => undefined);
@@ -210,6 +228,72 @@ describe("httpTransport and keys", () => {
       headers: {},
     });
     expect(res.body).toBeUndefined();
+  });
+
+  describe("timeout", () => {
+    afterEach(() => vi.useRealTimers());
+
+    // A fetch that only ends when its signal aborts, like a hung connection.
+    const hangingFetch = vi.fn(
+      (_url: string, init: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init.signal?.addEventListener("abort", () =>
+            reject(new DOMException("aborted", "AbortError")),
+          );
+        }),
+    );
+
+    it("aborts a hung request after REQUEST_TIMEOUT_MS and the client throws ApiNetworkError", async () => {
+      vi.useFakeTimers();
+      vi.stubGlobal("fetch", hangingFetch);
+      const client = createApiClient({ transport: httpTransport });
+      const call = client.reserve(body, "k-timeout");
+      const settled = call.then(
+        () => "resolved",
+        (e: unknown) => e,
+      );
+      await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS - 1);
+      expect(hangingFetch).toHaveBeenCalledTimes(1);
+      let done = false;
+      void settled.then(() => (done = true));
+      await Promise.resolve();
+      expect(done).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      const err = await settled;
+      expect(err).toBeInstanceOf(ApiNetworkError);
+    });
+
+    it("also times out while the body is still arriving", async () => {
+      vi.useFakeTimers();
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (_url: string, init: RequestInit) => {
+          const res = new Response("{}", { status: 200 });
+          // text() hangs until the abort, like a stalled body stream.
+          res.text = () =>
+            new Promise<string>((_resolve, reject) =>
+              init.signal?.addEventListener("abort", () =>
+                reject(new DOMException("aborted", "AbortError")),
+              ),
+            );
+          return res;
+        }),
+      );
+      const p = httpTransport({ method: "GET", path: "/me", headers: {} });
+      const caught = p.catch((e: unknown) => e);
+      await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS);
+      expect(await caught).toBeInstanceOf(DOMException);
+    });
+
+    it("clears the timer when the answer arrives in time", async () => {
+      vi.useFakeTimers();
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => new Response(null, { status: 204 })),
+      );
+      await httpTransport({ method: "GET", path: "/me", headers: {} });
+      expect(vi.getTimerCount()).toBe(0);
+    });
   });
 
   it("creates a new Idempotency-Key each time", () => {

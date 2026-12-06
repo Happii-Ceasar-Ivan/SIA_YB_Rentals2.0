@@ -1,16 +1,11 @@
 import type { VehicleClass } from "@/api";
+import { CLASS_NAME } from "@/components/home/classes";
 import "./site.css";
 
 const SYMBOL: Record<VehicleClass, string> = {
   ECONOMY_SEDAN: "#car-sedan",
   FAMILY_SUV: "#car-suv",
   PREMIUM_VAN: "#car-van",
-};
-
-const LABEL: Record<VehicleClass, string> = {
-  ECONOMY_SEDAN: "Economy Sedan",
-  FAMILY_SUV: "Family SUV",
-  PREMIUM_VAN: "Premium Van",
 };
 
 // Needs <CarSprite/> on the page. "dark" for asphalt surfaces, "light" for
@@ -32,7 +27,7 @@ export function Car({
       className={classes}
       viewBox="0 0 122 46"
       role="img"
-      aria-label={LABEL[vehicleClass]}
+      aria-label={CLASS_NAME[vehicleClass]}
     >
       <use href={SYMBOL[vehicleClass]} />
     </svg>

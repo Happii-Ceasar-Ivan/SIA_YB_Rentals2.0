@@ -1,6 +1,13 @@
 import type { NextConfig } from "next";
 
+// Mock-only routes are named page.mock.tsx (the TEST gateway page): they exist only when
+// mocks are on, so a real build (NEXT_PUBLIC_USE_MOCKS=false) has no such route or chunk.
+const useMocks = process.env.NEXT_PUBLIC_USE_MOCKS !== "false";
+
 const nextConfig: NextConfig = {
+  pageExtensions: useMocks
+    ? ["mock.tsx", "tsx", "ts", "jsx", "js"]
+    : ["tsx", "ts", "jsx", "js"],
   async rewrites() {
     const origin = process.env.API_ORIGIN ?? "http://localhost:8080";
     return [

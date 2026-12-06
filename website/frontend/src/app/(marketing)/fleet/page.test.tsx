@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+﻿import { render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import FleetPage, { metadata } from "./page";
 
@@ -27,6 +27,13 @@ describe("/fleet", () => {
     expect(screen.getByText(/Rates from 1 Dec 2026/)).toBeInTheDocument();
   });
 
+  it("announces 'Loading rates' while the rates load, then drops it", async () => {
+    render(<FleetPage />);
+    expect(screen.getByRole("status")).toHaveTextContent("Loading rates");
+    await screen.findByRole("img", { name: "1,500" });
+    expect(screen.queryByText("Loading rates")).not.toBeInTheDocument();
+  });
+
   it("links to rates and to the search", async () => {
     render(<FleetPage />);
     await screen.findByRole("img", { name: "1,500" });
@@ -43,7 +50,8 @@ describe("/fleet", () => {
     const { api } = await import("@/api");
     const spy = vi.spyOn(api, "rates").mockRejectedValueOnce(new Error("down"));
     render(<FleetPage />);
-    const status = await screen.findByRole("status");
+    await screen.findByText("Rates unavailable. Try again.");
+    const status = screen.getByRole("status");
     expect(
       within(status).getByText("Rates unavailable. Try again."),
     ).toBeInTheDocument();

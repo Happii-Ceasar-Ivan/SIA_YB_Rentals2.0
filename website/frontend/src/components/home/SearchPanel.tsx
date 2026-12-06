@@ -5,21 +5,31 @@ import type { Branch } from "@/api";
 import { BRANCHES_ERROR, type Loaded } from "@/components/site/data";
 import { branchLabel } from "@/components/site/branch-labels";
 import { LoadProblem } from "@/components/site/LoadProblem";
+import { DateTimePicker } from "@/components/search/DateTimePicker";
+import {
+  addMinutes,
+  earliestPickup,
+  followReturn,
+  timeOf,
+} from "@/components/search/datetime";
 
 export const END_ERROR = "Return time must be after the pick-up time.";
+const DATES_REQUIRED = "Choose your pick-up and return dates and times.";
 
 // A real GET form: it works without JS, and the server decides everything.
 export function SearchPanel({ branches }: { branches: Loaded<Branch[]> }) {
   const [error, setError] = useState("");
+  const [start, setStart] = useState("");
+  const [end, setEnd] = useState("");
   const errId = useId();
   const list = branches.status === "ready" ? branches.data : [];
   const loading = branches.status === "loading";
 
   function onSubmit(e: FormEvent<HTMLFormElement>) {
-    const f = new FormData(e.currentTarget);
-    const start = String(f.get("start") ?? "");
-    const end = String(f.get("end") ?? "");
-    if (start && end && !(new Date(end) > new Date(start))) {
+    if (!start || !end) {
+      e.preventDefault();
+      setError(DATES_REQUIRED);
+    } else if (!(end > start)) {
       e.preventDefault();
       setError(END_ERROR);
     }
@@ -46,8 +56,8 @@ export function SearchPanel({ branches }: { branches: Loaded<Branch[]> }) {
                 : "Choose a branch"}
           </option>
           {list.map((b) => (
-            <option key={b.id} value={b.name}>
-              {branchLabel(b.name)}
+            <option key={b.code} value={b.code}>
+              {branchLabel(b.code)}
             </option>
           ))}
         </select>
@@ -60,33 +70,39 @@ export function SearchPanel({ branches }: { branches: Loaded<Branch[]> }) {
         <select name="return_branch" disabled={branches.status !== "ready"}>
           <option value="">Same branch</option>
           {list.map((b) => (
-            <option key={b.id} value={b.name}>
-              {branchLabel(b.name)}
+            <option key={b.code} value={b.code}>
+              {branchLabel(b.code)}
             </option>
           ))}
         </select>
       </label>
       <div className="hm-row">
-        <label>
-          Pick-up date and time
-          <input
-            type="datetime-local"
-            name="start"
-            required
-            onChange={() => setError("")}
-          />
-        </label>
-        <label>
-          Return date and time
-          <input
-            type="datetime-local"
-            name="end"
-            required
-            aria-invalid={error ? true : undefined}
-            aria-describedby={error ? errId : undefined}
-            onChange={() => setError("")}
-          />
-        </label>
+        <DateTimePicker
+          id="home-start"
+          name="start"
+          label="Pick-up date and time"
+          value={start}
+          onChange={(v) => {
+            setStart(v);
+            setEnd((cur) => followReturn(v, cur));
+            setError("");
+          }}
+          getMin={() => earliestPickup()}
+        />
+        <DateTimePicker
+          id="home-end"
+          name="end"
+          label="Return date and time"
+          value={end}
+          onChange={(v) => {
+            setEnd(v);
+            setError("");
+          }}
+          getMin={() => (start ? addMinutes(start, 30) : earliestPickup())}
+          defaultTime={start ? timeOf(start) : undefined}
+          invalid={!!error}
+          describedBy={error ? errId : undefined}
+        />
       </div>
       {error && (
         <p id={errId} role="alert" className="hm-field-error">

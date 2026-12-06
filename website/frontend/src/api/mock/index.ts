@@ -3,10 +3,29 @@ import type {
   TransportRequest,
   TransportResponse,
 } from "../transport";
+import type { ReservationCreated, ReserveRequest } from "../types";
 import { Fail, handlers, type MockContext } from "./handlers";
-import { getState } from "./state";
+import {
+  applyConfirmations,
+  expireHolds,
+  getState,
+  saveMockState,
+} from "./state";
 
-export { resetMockState, mockPayInvoice, SEED } from "./state";
+export {
+  resetMockState,
+  enableMockPersistence,
+  getState as getMockState,
+  mockPayInvoice,
+  mockExpireAccessTokens,
+  mockEndRefreshSession,
+  mockSignInAs,
+  mockExpireHold,
+  mockSetConfirmDelay,
+  mockConfirmNow,
+  mockCompleteRefunds,
+  SEED,
+} from "./state";
 export { MOCK_PASSWORD, MOCK_TOTP, MOCK_RESET_TOKEN } from "./fixtures";
 
 interface Route {
@@ -67,11 +86,33 @@ export interface MockTransportOptions {
   latencyMs?: number | [number, number];
 }
 
+// Test hook state (not in MockState, so it is never persisted): the next POST /reservations
+// gets no answer. "before": the request never reaches the server. "after": the server
+// stores the booking, then the answer is lost (the case the Idempotency-Key exists for).
+let loseNextReservation: "before" | "after" | null = null;
+
+/** One call the page made to the mock backend (test hook, for e2e assertions). */
+export interface MockRequestEntry {
+  method: string;
+  path: string;
+  idempotencyKey?: string;
+}
+const requestLog: MockRequestEntry[] = [];
+
+/** Test hook: every call since this page load, including ones that lost their answer. */
+export const mockRequests = (): MockRequestEntry[] =>
+  structuredClone(requestLog);
+
+/** Test hook: the next POST /reservations fails like a lost connection (ApiNetworkError). */
+export function mockLoseNextReservation(when: "before" | "after" = "after") {
+  loseNextReservation = when;
+}
+
 /** In-process stand-in for the backend. Same Transport type as httpTransport. */
 export function createMockTransport({
   latencyMs = 0,
 }: MockTransportOptions = {}): Transport {
-  return async (req: TransportRequest) => {
+  const handle: Transport = async (req: TransportRequest) => {
     const delay = Array.isArray(latencyMs)
       ? latencyMs[0] + Math.random() * (latencyMs[1] - latencyMs[0])
       : latencyMs;
@@ -90,11 +131,16 @@ export function createMockTransport({
     }
 
     const state = getState();
+    applyConfirmations(state);
+    expireHolds(state);
     const auth = headers.authorization;
     let user = null;
     let setupUser = null;
     if (auth) {
-      const m = /^Bearer mock\.(.+)$/.exec(auth);
+      // `mock.<userId>` (hand-made in tests, never expires) or `mock.<userId>.<generation>` (issued).
+      const m = /^Bearer mock\.([^.]+)(?:\.(\d+))?$/.exec(auth);
+      if (m?.[2] && Number(m[2]) < state.accessGen)
+        return problemResponse(401, "Session expired", "Sign in again.");
       user = (m && state.users.find((u) => u.user_id === m[1])) || null;
       // A setup token only works for the two MFA calls; everywhere else `user` stays null.
       const setup = /^Bearer mock-setup\.(.+)$/.exec(auth);
@@ -120,6 +166,7 @@ export function createMockTransport({
     };
     try {
       const res = found.route.handler(ctx);
+      saveMockState();
       return {
         status: res.status,
         headers: {
@@ -131,9 +178,53 @@ export function createMockTransport({
         body: res.body === undefined ? undefined : structuredClone(res.body),
       };
     } catch (err) {
+      saveMockState(); // a failed call can still change state (expired holds, CSRF reset)
       if (err instanceof Fail)
         return problemResponse(err.status, err.title, err.detail, err.extra);
       throw err;
     }
   };
+  return async (req: TransportRequest) => {
+    const key = Object.entries(req.headers).find(
+      ([k]) => k.toLowerCase() === "idempotency-key",
+    )?.[1];
+    requestLog.push({
+      method: req.method,
+      path: req.path,
+      ...(key ? { idempotencyKey: key } : {}),
+    });
+    const lose =
+      req.method === "POST" && req.path === "/reservations"
+        ? loseNextReservation
+        : null;
+    if (lose) loseNextReservation = null;
+    if (lose === "before") throw new Error("mock: connection lost");
+    const res = await handle(req);
+    if (lose === "after") throw new Error("mock: the answer was lost");
+    return res;
+  };
+}
+
+/**
+ * Test hook: `userId` books a hold (PENDING_PAYMENT) through the mock's own
+ * POST /reservations, as the booking pages would. Returns the 201 body.
+ */
+export async function mockCreateHold(
+  userId: string,
+  body: ReserveRequest,
+): Promise<ReservationCreated> {
+  const res = await createMockTransport()({
+    method: "POST",
+    path: "/reservations",
+    headers: {
+      Authorization: `Bearer mock.${userId}`,
+      "Idempotency-Key": crypto.randomUUID(),
+    },
+    body,
+  });
+  if (res.status !== 201)
+    throw new Error(
+      `mockCreateHold: ${res.status} ${JSON.stringify(res.body)}`,
+    );
+  return res.body as ReservationCreated;
 }

@@ -1,0 +1,191 @@
+/* /booking/payment-return and the TEST gateway page. App density, tokens only. */
+
+.pr {
+  display: grid;
+  grid-template-columns: 9.5rem minmax(0, 1fr);
+  gap: var(--s-6);
+  align-items: start;
+  max-width: var(--container);
+  margin: 0 auto;
+  padding: var(--padt) var(--gut) var(--padb);
+}
+.pr-body {
+  display: grid;
+  gap: var(--s-5);
+  min-width: 0;
+  max-width: 44rem;
+}
+.pr-body h1 {
+  margin: 0;
+  font: 700 var(--type-headline-size) / 1 var(--font-sign);
+  text-transform: uppercase;
+  text-wrap: balance;
+}
+@media (max-width: 960px) {
+  .pr {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--s-4);
+  }
+}
+
+/* A light face, like the search form: the result in plain words. */
+.pr-panel {
+  display: grid;
+  gap: var(--s-3);
+  padding: var(--s-5);
+  background: var(--pylon-face);
+  color: var(--ink);
+  border: 1px solid var(--hairline-light);
+  border-radius: var(--r-panel);
+  font-size: var(--type-body-app-size);
+  line-height: 1.5;
+}
+.pr-panel p {
+  margin: 0;
+  max-width: 62ch;
+}
+.pr-panel strong {
+  font-weight: 600;
+}
+.pr-done {
+  border-left: 4px solid var(--lane-green);
+}
+.pr-note {
+  color: var(--ink-muted);
+}
+/* Server money on a light surface: Ink, tabular (No Amber On Light). */
+.pr-money {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.pr-checking {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+}
+
+.pr-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  margin-top: var(--s-2);
+}
+
+/* The one red action on the screen. */
+.pr-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-2);
+  min-height: 48px;
+  padding: 12px var(--s-5);
+  background: var(--signal-red);
+  color: var(--white);
+  border: 0;
+  border-radius: var(--r-control);
+  box-shadow: var(--shadow-button);
+  font: 700 var(--type-button-label-size) / 1 var(--font-sign);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    background 150ms ease-out,
+    transform 150ms ease-out;
+}
+.pr-primary:hover {
+  background: var(--signal-red-press);
+}
+.pr-primary:active {
+  transform: translateY(1px);
+}
+.pr-primary[aria-busy="true"] {
+  cursor: progress;
+}
+
+.pr-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-2);
+  min-height: var(--target-min);
+  padding: 8px var(--s-3);
+  background: var(--white);
+  color: var(--ink);
+  border: 1px solid var(--ink);
+  border-radius: var(--r-control);
+  font: 600 var(--type-sign-label-size) / 1.1 var(--font-sign);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  text-decoration: none;
+  cursor: pointer;
+}
+.pr-secondary:hover {
+  background: var(--pylon-face-shade);
+}
+
+.pr-spinner {
+  flex: none;
+  width: 0.9rem;
+  height: 0.9rem;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: pr-spin 700ms linear infinite;
+}
+@keyframes pr-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pr-spinner {
+    animation: none;
+    border-right-color: currentColor;
+    opacity: 0.6;
+  }
+  .pr-primary {
+    transition: none;
+  }
+}
+
+/* ---------- TEST gateway page (mock builds only) ---------- */
+.mg {
+  min-height: 100vh;
+  background: var(--pylon-face-shade);
+  color: var(--ink);
+}
+.mg-test {
+  margin: 0;
+  padding: var(--s-3);
+  background: var(--asphalt);
+  color: var(--on-dark);
+  text-align: center;
+  font: 600 var(--type-sign-label-size) / 1.2 var(--font-sign);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.mg-main {
+  display: grid;
+  gap: var(--s-3);
+  max-width: 26rem;
+  margin: var(--s-6) auto;
+  padding: var(--s-5);
+  background: var(--white);
+  border: 1px solid var(--hairline-light);
+  border-radius: var(--r-panel);
+}
+.mg-main h1 {
+  margin: 0;
+  font: 700 var(--type-title-size) / 1.1 var(--font-sign);
+  text-transform: uppercase;
+}
+.mg-amount {
+  margin: 0;
+  font: 700 var(--type-numeral-display-size) / 1 var(--font-sign);
+  font-variant-numeric: tabular-nums;
+}
+.mg-main p {
+  margin: 0;
+}
