@@ -3,11 +3,12 @@ Postgres; the main database is not touched. Synthetic legacy data only."""
 import asyncio
 
 import asyncpg
+import pytest
 
 from helpers import ENV
 from test_schema_diff import admin_psql, migrate
 from tools.legacy_import import run
-from tools.make_synthetic_legacy import build
+from tools.make_synthetic_legacy import SCHEMA, build
 
 DB = "yb_legacy"
 
@@ -28,6 +29,7 @@ async def _counts():
         await conn.close()
 
 
+@pytest.mark.skipif(not SCHEMA.exists(), reason="legacy course schema (git-ignored YB_RENTALS/ folder) is not in this checkout, e.g. on GitHub CI")
 def test_import_twice_is_idempotent(tmp_path):
     legacy = tmp_path / "legacy.db"
     build(str(legacy))
