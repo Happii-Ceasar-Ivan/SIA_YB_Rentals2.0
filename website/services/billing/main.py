@@ -33,16 +33,19 @@ from math import ceil
 from typing import Literal
 
 import httpx
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from pydantic import BaseModel, Field, ValidationError, condecimal, field_validator, model_validator
 
 from rules.overdue import hours_late_between, penalty_amount
 from rules.pricing import build_quote, return_charges
+from shared.internal_guard import InternalKeyMiddleware
+from shared.internal_key import key_from_env
 from shared.authz import BadIdentity, can_read, identity
+from shared.audit_read import AuditQuery, read_audit
 from shared.common import create_pool, problem
+from shared.consume import consume_with_dlq
 from shared.events import EventBus
-from shared.logging import (TraceLogMiddleware, outgoing_headers, reset_context,
-                            set_context_from_headers, setup_logging)
+from shared.logging import TraceLogMiddleware, outgoing_headers, setup_logging, trace_headers
 from shared.outbox import OutboxRelay, enqueue
 from shared.webhooks import fresh, internal_api_key, valid_signature
 
@@ -235,7 +238,7 @@ async def refund_pass() -> int:
            RETURNING id, invoice_id, payment_gateway_ref, amount""", REFUND_RETRY_S)
     for r in rows:
         try:
-            resp = await state["gw"].post("/v1/refunds", headers=outgoing_headers() | _gw_auth(), json={
+            resp = await state["gw"].post("/v1/refunds", headers=trace_headers() | _gw_auth(), json={
                 "refund_id": str(r["id"]), "gatewayRef": r["payment_gateway_ref"],
                 "invoice_id": str(r["invoice_id"]), "amount": str(r["amount"])})
             if resp.status_code >= 300:
@@ -259,27 +262,15 @@ async def _refund_worker() -> None:
 
 
 # ---- booking.cancelled / booking.expired -> void or refund ---------------------------
-async def on_booking_closed(message) -> None:
-    tokens = set_context_from_headers(message.headers)
-    try:
-        async with message.process(requeue=True):     # DB down etc. -> requeued
-            try:
-                evt = json.loads(message.body)
-                reservation_id = uuid.UUID(evt["reservation_id"])
-            except (ValueError, KeyError, TypeError):
-                log.error("bad booking event dropped", extra={"message_id": message.message_id})
-                return
-            reason = "HOLD_EXPIRED" if message.routing_key == "booking.expired" else "CANCELLED"
-            try:
-                created = await close_invoice(reservation_id, reason)
-            except Exception:
-                log.exception("closing the invoice failed; requeued", extra={"reservation_id": str(reservation_id)})
-                await asyncio.sleep(2)     # back off so a persistent error cannot spin the broker
-                raise
-            if created:
-                _kick_refunds()
-    finally:
-        reset_context(tokens)
+async def on_booking_closed(evt: dict, routing_key: str) -> None:
+    """B6-7a: runs under consume_with_dlq (raises -> retries -> billing.booking.q.dlq; a malformed event
+    is parked there too instead of being dropped). `routing_key` is the original one (kept across retries
+    and replay), so booking.expired stays HOLD_EXPIRED. close_invoice is idempotent by state."""
+    reservation_id = uuid.UUID(evt["reservation_id"])
+    reason = "HOLD_EXPIRED" if routing_key == "booking.expired" else "CANCELLED"
+    created = await close_invoice(reservation_id, reason)
+    if created:
+        _kick_refunds()
 
 
 async def close_invoice(reservation_id: uuid.UUID, reason: str) -> int:
@@ -324,8 +315,8 @@ async def lifespan(app: FastAPI):
     state["bus"] = bus
     state["relay"] = OutboxRelay(state["pool"], bus, "billing")
     state["relay"].start()
-    q = await bus.declare_queue("billing.booking.q", ["booking.cancelled", "booking.expired"])
-    await q.consume(on_booking_closed)
+    # B6-7a: same queue, same (no) arguments as before; the DLQ is a separate queue fed by republish.
+    await consume_with_dlq(bus, "billing.booking.q", ["booking.cancelled", "booking.expired"], on_booking_closed)
     worker = asyncio.create_task(_refund_worker())
     yield
     worker.cancel()
@@ -337,6 +328,9 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="YB Billing", lifespan=lifespan)
+# B6-1b (D-44): X-Internal-Key on every request except /health; added first so the
+# access log (outer) records refusals. key_from_env() runs now: no secret, no start.
+app.add_middleware(InternalKeyMiddleware, key=key_from_env())
 app.add_middleware(TraceLogMiddleware)
 
 
@@ -355,11 +349,31 @@ async def health():
     return {"status": "ok"}
 
 
+@app.get("/internal/v1/audit")
+async def internal_audit(request: Request, q: AuditQuery = Depends()):
+    """B6-5: this service's audit rows for the audit viewer. Service-internal only: any identity -> 403."""
+    if not identity(request).internal:
+        return problem(403, "Forbidden")
+    return await read_audit(state["pool"], "billing", q)
+
+
 @app.get("/internal/v1/ping")
 async def ping():
     """Used by TC-11: one DB round trip, like a minimal real internal call."""
     await state["pool"].fetchval("SELECT 1")
     return {"pong": True}
+
+
+@app.get("/internal/v1/invoices/{invoice_id}/status")
+async def invoice_status(invoice_id: uuid.UUID, request: Request):
+    """B6-7b (D-43): read-only, for rental's return_reminder job. Billing is the source of truth for
+    whether a RETURN invoice is still payable. No customer data, no lines."""
+    if not identity(request).internal:
+        return problem(403, "Forbidden")      # service-to-service only, like the other /internal routes
+    inv = await state["pool"].fetchrow("SELECT status, kind, amount FROM billing.invoices WHERE id = $1", invoice_id)
+    if inv is None:
+        return problem(404, "Invoice not found")
+    return {"status": inv["status"], "kind": inv["kind"], "amount": float(inv["amount"])}
 
 
 @app.post("/internal/v1/invoices", status_code=201)
@@ -558,7 +572,7 @@ async def checkout(invoice_id: uuid.UUID, request: Request):
         return problem(409, "Invoice cannot be paid", f"The invoice is {inv['status']}",
                        invoice_status=inv["status"])
     try:
-        r = await state["gw"].post("/v1/checkout-sessions", headers=outgoing_headers() | _gw_auth(), json={
+        r = await state["gw"].post("/v1/checkout-sessions", headers=trace_headers() | _gw_auth(), json={
             "invoice_id": str(inv["id"]), "reservation_id": str(inv["reservation_id"]),
             "amount": str(inv["amount"]), "currency": "PHP"})
         r.raise_for_status()

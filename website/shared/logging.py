@@ -13,6 +13,8 @@ import sys
 import time
 from datetime import datetime, timezone
 
+from shared.internal_key import HEADER as INTERNAL_KEY_HEADER, key_from_env
+
 _TRACE: contextvars.ContextVar[str | None] = contextvars.ContextVar("trace_id", default=None)
 _REQUEST: contextvars.ContextVar[str | None] = contextvars.ContextVar("request_id", default=None)
 
@@ -60,14 +62,37 @@ def current_traceparent() -> str | None:
     return build_traceparent(tid) if tid else None
 
 
-def outgoing_headers() -> dict[str, str]:
-    """traceparent + X-Request-ID for an outgoing HTTP call (empty without a trace)."""
+def trace_headers() -> dict[str, str]:
+    """traceparent + X-Request-ID only (empty without a trace). Use this for calls OUTSIDE the
+    system (billing -> mock payment provider): they must never get the internal service key."""
     tp, rid = current_traceparent(), get_request_id()
     h = {}
     if tp:
         h["traceparent"] = tp
     if rid:
         h["X-Request-ID"] = rid
+    return h
+
+
+_INTERNAL_KEY: list = []    # [key or None], derived once on first use
+
+
+def _internal_key() -> str | None:
+    if not _INTERNAL_KEY:
+        try:
+            _INTERNAL_KEY.append(key_from_env())
+        except RuntimeError:        # no/short secret: send nothing, the callee refuses (B6-1b)
+            _INTERNAL_KEY.append(None)
+    return _INTERNAL_KEY[0]
+
+
+def outgoing_headers() -> dict[str, str]:
+    """For a call to another YB service: trace headers + X-Internal-Key (B6-1b, D-44).
+    The key is sent even without a trace (scheduler, start-up resync)."""
+    h = trace_headers()
+    key = _internal_key()
+    if key:
+        h[INTERNAL_KEY_HEADER] = key
     return h
 
 
@@ -111,6 +136,40 @@ def _mask_str(s: str) -> str:
     s = _JWT.sub("***", _BEARER.sub("Bearer ***", s))
     s = _KV_SECRET.sub(r"\1\2***", s)
     return _MOBILE.sub(_mask_mobile, _EMAIL.sub(r"\1***\2", s))
+
+
+# B6-7a: error texts kept at rest (DLQ `x-error` header, notification.failures). Stricter than _mask_str:
+# addresses and numbers are removed whole, not partly shown.
+_URL_CRED = re.compile(r"(\b[A-Za-z][\w+.-]*://[^\s:/@]+:)[^\s@/]+@")
+_FULL_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+_PHONE = re.compile(r"(?<![\w-])\(?\+?\d{1,4}\)?(?:[ .-]\(?\d{2,4}\)?)+(?![\w-])")
+_DIGIT_RUN = re.compile(r"\d{7,}")
+_HEX_SECRET = re.compile(r"\b[A-Fa-f0-9]{32,}\b")
+# base64 and base64url (`-` and `_`) runs of 32+ with a digit and a letter, not part of a path, host or id
+_B64_SECRET = re.compile(
+    r"(?<![\w/:-])(?![0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12})"
+    r"(?=[A-Za-z0-9_+=-]*\d)(?=[A-Za-z0-9_+=-]*[A-Za-z])[A-Za-z0-9_+=-]{32,}")
+ERROR_TEXT_MAX = 500
+
+
+def _phone(m: re.Match) -> str:
+    return "[number]" if sum(c.isdigit() for c in m.group(0)) >= 7 else m.group(0)
+
+
+def mask_error(text, limit: int = ERROR_TEXT_MAX) -> str:
+    """Mask an exception text before it is stored: bearer/JWT values, key=value secrets, credentials in
+    URLs, e-mail addresses, phone-like numbers and 7+ digit runs, long hex/base64 secrets. Masked first,
+    then cut to `limit` characters (cutting first could leave half an address the patterns miss)."""
+    s = str(text)
+    s = _JWT.sub("***", _BEARER.sub("Bearer ***", s))
+    s = _KV_SECRET.sub(r"\1\2***", s)
+    s = _URL_CRED.sub(r"\1***@", s)
+    s = _FULL_EMAIL.sub("[email]", s)
+    s = _HEX_SECRET.sub("[secret]", s)
+    s = _B64_SECRET.sub("[secret]", s)
+    s = _PHONE.sub(_phone, s)
+    s = _DIGIT_RUN.sub("[number]", s)
+    return s[:limit]
 
 
 def mask(obj):

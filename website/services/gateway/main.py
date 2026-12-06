@@ -29,16 +29,22 @@ from contextlib import asynccontextmanager
 
 import httpx
 import jwt
+import redis.asyncio as aioredis
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-from shared.authz import ROLES
+from gateway import ratelimit
+from gateway.headers import security_headers
+from shared import token_version
+from shared.authz import ROLES, STAFF
+from shared.internal_key import HEADER as INTERNAL_KEY_HEADER, key_from_env
 from shared.logging import reset_context, set_context, setup_logging
 
 setup_logging("gateway")
 access_log = logging.getLogger("access")
+log = logging.getLogger("gateway")
 
 UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 PUBLIC = None                                   # no token needed
@@ -51,6 +57,7 @@ CUSTOMER_OR_DESK = frozenset({"customer", "branch_staff"})
 FLEET_ADMIN = frozenset({"fleet_admin"})
 OWNER_ADMIN = frozenset({"owner_admin"})
 IT_ADMIN = frozenset({"it_admin"})
+AUDIT_READERS = frozenset({"it_admin", "owner_admin"})     # B6-5 audit viewer
 OWNER_OR_FLEET = frozenset({"owner_admin", "fleet_admin"})
 VEHICLE_READERS = frozenset({"branch_staff", "fleet_admin", "owner_admin"})
 VEHICLE_ID = r"[0-9]{1,9}"
@@ -105,6 +112,15 @@ ROUTES = [
      "/v1/admin/dlq/{queue}/messages", IT_ADMIN, ()),
     ("POST", re.compile(r"^/api/v1/admin/dlq/(?P<queue>[a-z.]{1,40})/replay$"), "notification",
      "/v1/admin/dlq/{queue}/replay", IT_ADMIN, ()),
+    ("GET", re.compile(r"^/api/v1/admin/audit$"), "notification", "/v1/admin/audit", AUDIT_READERS, ()),
+    # B6-6: staff user management (it_admin only; the customer service checks the role again)
+    ("GET", re.compile(r"^/api/v1/admin/users$"), "customer", "/v1/admin/users", IT_ADMIN, ()),
+    ("POST", re.compile(r"^/api/v1/admin/users$"), "customer", "/v1/admin/users", IT_ADMIN, ()),
+    ("PATCH", re.compile(rf"^/api/v1/admin/users/(?P<id>{UUID})$"), "customer", "/v1/admin/users/{id}", IT_ADMIN, ()),
+    ("POST", re.compile(rf"^/api/v1/admin/users/(?P<id>{UUID})/reset-password$"), "customer",
+     "/v1/admin/users/{id}/reset-password", IT_ADMIN, ()),
+    ("POST", re.compile(rf"^/api/v1/admin/users/(?P<id>{UUID})/reset-totp$"), "customer",
+     "/v1/admin/users/{id}/reset-totp", IT_ADMIN, ()),
     ("GET", re.compile(r"^/api/v1/reports/dashboard$"), "reporting", "/v1/reports/dashboard", OWNER_ADMIN, ()),
     ("GET", re.compile(r"^/api/v1/reports/fleet-status$"), "reporting", "/v1/reports/fleet-status", OWNER_OR_FLEET, ()),
     ("GET", re.compile(r"^/api/v1/reports/export\.csv$"), "reporting", "/v1/reports/export.csv", OWNER_ADMIN, ()),
@@ -125,6 +141,7 @@ ROUTES = [
     ("GET", re.compile(r"^/api/v1/me$"), "customer", "/v1/me", ANY, ()),
     ("POST", re.compile(r"^/api/v1/uploads/presigned-url$"), "customer", "/v1/uploads/presigned-url", CUSTOMER, ()),
     ("POST", re.compile(r"^/api/v1/licences$"), "customer", "/v1/licences", CUSTOMER, ()),
+    ("GET", re.compile(r"^/api/v1/licences$"), "customer", "/v1/licences", VEHICLE_READERS, ()),   # B6-9 queue
     ("GET", re.compile(rf"^/api/v1/licences/(?P<id>{UUID})$"), "customer", "/v1/licences/{id}", OWNER_OR_STAFF, ()),
     ("POST", re.compile(rf"^/api/v1/licences/(?P<id>{UUID})/verify$"), "customer", "/v1/licences/{id}/verify",
      DESK, ()),
@@ -147,6 +164,9 @@ SITE_ORIGIN = os.environ["SITE_ORIGIN"].rstrip("/")
 if SITE_ORIGIN == "*" or not SITE_ORIGIN.startswith(("http://", "https://")):
     raise RuntimeError("SITE_ORIGIN must be one explicit http(s) origin, never '*'")
 
+
+RESPONSE_HEADERS = security_headers(SECURITY_HEADERS, SITE_ORIGIN)
+
 state: dict = {}
 
 
@@ -159,10 +179,17 @@ def _public_key() -> Ed25519PublicKey:
 
 
 JWT_KEY = _public_key()
+# B6-1b (D-44): every upstream call carries the internal service key; no secret, no start.
+INTERNAL_KEY = key_from_env()
 
 
-def _claims(request: Request) -> dict | None:
-    """Verified access-token claims, or None (missing, malformed, expired, wrong key/aud)."""
+class AuthUnavailable(Exception):
+    """The revocation store (Redis) cannot be reached for a staff token: fail closed (503)."""
+
+
+async def _claims(request: Request) -> dict | None:
+    """Verified access-token claims, or None (missing, malformed, expired, wrong key/aud, or a staff token
+    older than the account's token version, B6-6). Raises AuthUnavailable when a staff token cannot be checked."""
     auth = request.headers.get("authorization", "")
     if auth[:7].lower() != "bearer " or len(auth) > 4096:
         return None
@@ -175,6 +202,16 @@ def _claims(request: Request) -> dict | None:
         return None
     if c["role"] == "branch_staff" and not isinstance(c.get("branch"), str):
         return None
+    tv = c.get("tv", 0)
+    if isinstance(tv, bool) or not isinstance(tv, int):
+        return None
+    if c["role"] in STAFF:      # customers are never revoked by token version: no lookup for them
+        try:
+            if await token_version.is_revoked(state["redis"], c["sub"], tv):
+                return None
+        except Exception:       # noqa: BLE001 - Redis down or unreadable value: fail closed for staff
+            log.error("token version check failed")
+            raise AuthUnavailable() from None
     return c
 
 
@@ -197,7 +234,7 @@ def _trace(request: Request) -> dict:
 
 
 def _finish(resp: Response, trace: dict | None) -> Response:
-    resp.headers.update(SECURITY_HEADERS)
+    resp.headers.update(RESPONSE_HEADERS)
     if trace:
         resp.headers["traceparent"] = trace["traceparent"]
         resp.headers["X-Request-ID"] = trace["request_id"]
@@ -211,8 +248,10 @@ async def lifespan(app: FastAPI):
                           "rental": os.environ["RENTAL_URL"], "notification": os.environ["NOTIFICATION_URL"],
                           "reporting": os.environ["REPORTING_URL"]}
     state["http"] = httpx.AsyncClient(timeout=httpx.Timeout(10.0, connect=3.0), follow_redirects=False)
+    state["redis"] = aioredis.from_url(os.environ["REDIS_URL"], socket_timeout=2, socket_connect_timeout=2)
     yield
     await state["http"].aclose()
+    await state["redis"].aclose()
 
 
 app = FastAPI(title="YB Gateway", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -260,13 +299,32 @@ async def _proxy(request: Request, trace: dict):
 
     claims = None
     if roles is not PUBLIC:
-        claims = _claims(request)
+        try:
+            claims = await _claims(request)
+        except AuthUnavailable:
+            return problem(503, "Service unavailable", trace)
         if claims is None:
             resp = problem(401, "Unauthorised", trace)
             resp.headers["WWW-Authenticate"] = "Bearer"
             return resp
         if claims["role"] not in roles:
             return problem(403, "Forbidden", trace)
+
+    # B6: rate limits (Redis, fail closed). Counted per TCP peer, never from X-Forwarded-For.
+    ip = request.client.host if request.client else "unknown"
+    for name, scope in ratelimit.RULES.get((request.method, tmpl), ()):
+        who = ip if scope == "ip" else (claims["sub"] if claims else None)
+        if who is None:
+            continue
+        try:
+            wait = await ratelimit.check(state["redis"], name, scope, who)
+        except Exception:       # noqa: BLE001 - Redis down or unreadable: fail closed
+            log.error("rate limit store unavailable")
+            return problem(503, "Service unavailable", trace)
+        if wait is not None:
+            resp = problem(429, "Too many requests", trace)
+            resp.headers["Retry-After"] = str(wait)
+            return resp
 
     headers = {k: v for k, v in request.headers.items() if k.lower() in FORWARD_HEADERS}
     if claims is not None:      # identity set by the gateway only, from the verified token
@@ -286,6 +344,7 @@ async def _proxy(request: Request, trace: dict):
         headers["Authorization"] = request.headers["authorization"]
     headers["traceparent"] = trace["traceparent"]
     headers["X-Request-ID"] = trace["request_id"]
+    headers[INTERNAL_KEY_HEADER] = INTERNAL_KEY     # never from the client: not in FORWARD_HEADERS
     url = state["upstreams"][svc] + tmpl.format(**match.groupdict())
     try:
         up = await state["http"].request(request.method, url, content=body, headers=headers,
@@ -311,6 +370,6 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PATCH"],
     allow_headers=["Content-Type", "Idempotency-Key", "Authorization", "X-CSRF-Token", "traceparent",
                    "X-Request-ID"],
-    expose_headers=["traceparent", "X-Request-ID", "Idempotent-Replay"],
+    expose_headers=["traceparent", "X-Request-ID", "Idempotent-Replay", "Content-Disposition"],
     max_age=600,
 )

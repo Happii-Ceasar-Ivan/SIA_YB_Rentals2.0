@@ -10,7 +10,8 @@ from auth_helpers import GW, customer, flush_rate_limits, staff
 from b5_helpers import mails, put_in_queue, wait_mails
 from helpers import psql, queue_depth
 
-DLQS = ["notification.dlq", "rental.booking.q.dlq", "booking.rental.q.dlq", "fleet.rental.q.dlq", "reporting.q.dlq"]
+DLQS = ["notification.dlq", "rental.booking.q.dlq", "booking.rental.q.dlq", "fleet.rental.q.dlq", "reporting.q.dlq",
+        "booking.payment.q.dlq", "booking.fleet.q.dlq", "billing.booking.q.dlq"]   # B6-7a: + 3
 _cache: dict = {}
 
 

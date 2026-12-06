@@ -16,14 +16,24 @@ BRANCHES = {"QC": "Quezon City", "MKT": "Makati", "NAIA": "NAIA"}
 @dataclass(frozen=True)
 class Mail:
     template: str            # notification.emails.template
-    audience: str            # "customer" (payload.customer_id) or "fleet_admin" (every fleet admin)
+    audience: str            # "customer" (payload.customer_id), "fleet_admin" or "owner_admin" (every active one)
     subject: str
     body: str                # {name} is replaced by the sender with the recipient's first name
+
+
+STAFF_ACTIONS = {"user.create": "created", "user.update": "changed (role or branch)", "user.disable": "disabled",
+                 "user.enable": "enabled", "user.reset_password": "password reset (a setup link went to the account holder)",
+                 "user.reset_totp": "authenticator reset (a setup link went to the account holder)"}
 
 
 def _clean(v) -> str:
     """One line, no control characters: values go into subjects and bodies."""
     return " ".join(str(v).split())[:120]
+
+
+def _nolink(v) -> str:
+    """_clean, and any word that looks like a link is replaced (names typed by an it_admin must not carry a phishing link)."""
+    return " ".join("[link removed]" if ("://" in w or w.lower().startswith("www.")) else w for w in _clean(v).split())
 
 
 def _when(iso) -> str:
@@ -100,6 +110,35 @@ def _render(rk: str, p: dict, site: str) -> list[Mail]:
         else:
             lines.append("No extra charges.")
         return [Mail("RETURN_RECEIPT", "customer", "Your YB Rental return receipt", _greet("\n".join(lines)))]
+
+    if rk == "rental.return.reminder" and _need(p, "customer_id", "reservation_id", "return_invoice_id", "amount"):
+        # B6-7b (D-43): sent once, 24 h after the return, only while billing says the invoice is unpaid.
+        # The pay link is worded like the return receipt's: the site where the customer signs in and pays.
+        ref = _short(p["reservation_id"])
+        return [Mail("RETURN_REMINDER", "customer", f"Payment due: return charges for booking {ref}", _greet(
+            f"Your return charges of {_php(p['amount'])} on invoice {_clean(p['return_invoice_id'])} "
+            f"for booking {ref} are still unpaid.\n"
+            f"Sign in at {site or 'our website'} to pay it. If you have already paid, you can ignore this email."))]
+
+    if rk == "customer.staff.changed" and _need(p, "action", "target_email", "actor_id", "at", "event_id"):
+        # B6: alert to every owner_admin. Staff data only; no link, token or customer data, whatever the payload holds.
+        what = STAFF_ACTIONS.get(str(p["action"]), f"changed ({_clean(p['action'])})")
+        who = _nolink(p.get("actor_name") or "unknown name")
+        target = _clean(p["target_email"]) + (f" ({_nolink(p['target_name'])})" if p.get("target_name") else "")
+        details = f"Role: {_clean(p.get('target_role') or '-')}"
+        if p.get("target_branch"):
+            details += f", branch: {_branch(p['target_branch'])}"
+        return [Mail("STAFF_CHANGED_ALERT", "owner_admin", f"Staff account {what.split(' (')[0]}: {_clean(p['target_email'])}",
+                     _greet(
+            "An IT administrator changed a staff account.\n\n"
+            f"What happened: staff account {what}\n"
+            f"Account: {target}\n"
+            f"{details}\n"
+            f"Done by: {who} (id {_clean(p['actor_id'])})\n"
+            f"When: {_when(p['at'])}\n"
+            f"Event id: {_clean(p['event_id'])}\n\n"
+            "This is an automatic alert. It cannot be switched off. If you did not expect this change, "
+            "contact the IT administrator and review the audit log."))]
 
     if rk == "fleet.maintenance.warning" and _need(p, "vehicle_id", "plate"):
         return [Mail("MAINTENANCE_WARNING", "fleet_admin", f"PMS warning: {_clean(p['plate'])}", _greet(

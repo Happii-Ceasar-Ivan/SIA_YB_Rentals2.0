@@ -2,8 +2,10 @@
 import hashlib
 import hmac
 import json
+import os
 import random
 import subprocess
+import sys
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -12,6 +14,10 @@ from pathlib import Path
 import httpx
 
 POC = Path(__file__).resolve().parents[2]  # the website/ folder (compose project dir)
+# B6: `docker compose` calls use base + test override (same as tests/conftest.py; this
+# covers tests/load/run_load.py, which imports helpers without pytest).
+COMPOSE_FILES = os.pathsep.join(str(POC / f) for f in ("docker-compose.yml", "docker-compose.test.yml"))
+os.environ.setdefault("COMPOSE_FILE", COMPOSE_FILES)
 
 
 def _dotenv() -> dict:
@@ -33,6 +39,49 @@ RABBIT = "http://127.0.0.1:15672/api"
 RABBIT_AUTH = (ENV["RABBITMQ_USER"], ENV["RABBITMQ_PASSWORD"])
 SECRET = ENV["WEBHOOK_SECRET"].encode()  # same .env as docker-compose.yml
 PH = timezone(timedelta(hours=8))
+
+
+# ---- B6-1b test hook: X-Internal-Key on direct service calls -------------------------------
+# The services refuse any request without a valid X-Internal-Key (shared/internal_guard.py).
+# The tests call the service ports on 127.0.0.1 directly, so instead of editing every call this
+# hook wraps httpx.Client.send / AsyncClient.send and FILLS the header when it is ABSENT and the
+# URL is one of the service ports below. Not the gateway (8080: it adds the key itself) and not
+# the mock gateway (8003: an external provider, no key). A header set by the test, even an
+# empty or wrong one, is left untouched; `raw_send` bypasses the hook (refusal tests).
+if str(POC) not in sys.path:            # tests/load/run_load.py imports helpers without conftest
+    sys.path.insert(0, str(POC))
+from shared.internal_key import HEADER as INTERNAL_KEY_HEADER, derive_key  # noqa: E402
+
+INTERNAL_KEY = derive_key(ENV["INTERNAL_SERVICE_SECRET"].encode())
+SERVICE_PORTS = {8001, 8002, 8004, 8005, 8006, 8007, 8008}
+_ORIG_SEND, _ORIG_ASEND = httpx.Client.send, httpx.AsyncClient.send
+
+
+def _fill_key(request: httpx.Request) -> None:
+    if (request.url.host in ("127.0.0.1", "localhost") and request.url.port in SERVICE_PORTS
+            and INTERNAL_KEY_HEADER not in request.headers):
+        request.headers[INTERNAL_KEY_HEADER] = INTERNAL_KEY
+
+
+def _send(self, request, *args, **kwargs):
+    _fill_key(request)
+    return _ORIG_SEND(self, request, *args, **kwargs)
+
+
+async def _asend(self, request, *args, **kwargs):
+    _fill_key(request)
+    return await _ORIG_ASEND(self, request, *args, **kwargs)
+
+
+if not getattr(httpx.Client.send, "_yb_internal_key", False):
+    _send._yb_internal_key = _asend._yb_internal_key = True
+    httpx.Client.send, httpx.AsyncClient.send = _send, _asend
+
+
+def raw_send(method: str, url: str, **kwargs) -> httpx.Response:
+    """One request WITHOUT the hook (no X-Internal-Key unless the caller sets one)."""
+    with httpx.Client(timeout=kwargs.pop("timeout", 15)) as c:
+        return _ORIG_SEND(c, c.build_request(method, url, **kwargs))
 
 
 def free_window(days: int = 3):

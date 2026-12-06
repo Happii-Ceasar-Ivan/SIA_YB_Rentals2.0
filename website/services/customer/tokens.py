@@ -1,6 +1,6 @@
 """JWT (EdDSA / Ed25519) access + MFA-setup tokens, and opaque refresh tokens.
 
-* Access token: aud "yb-api", 15 min, claims sub/role/branch/jti. The gateway verifies
+* Access token: aud "yb-api", 15 min, claims sub/role/branch/tv/jti. The gateway verifies
   it with the public key only; the private key exists only in this service.
 * MFA setup token: aud "yb-mfa-setup", 5 min. It is NOT accepted by the gateway as an
   access token (different audience); only /auth/mfa/* in this service accept it.
@@ -42,8 +42,9 @@ def _sign(claims: dict, audience: str, ttl: int) -> str:
                        "jti": uuid.uuid4().hex}, _private, algorithm="EdDSA")
 
 
-def access_token(user_id: str, role: str, branch: str | None) -> str:
-    claims = {"sub": user_id, "role": role}
+def access_token(user_id: str, role: str, branch: str | None, tv: int = 0) -> str:
+    """`tv` = users.token_version (B6-6): the gateway refuses a staff token older than the stored version."""
+    claims = {"sub": user_id, "role": role, "tv": int(tv)}
     if branch:
         claims["branch"] = branch
     return _sign(claims, API_AUDIENCE, ACCESS_TTL_S)

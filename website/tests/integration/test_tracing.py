@@ -15,8 +15,10 @@ GATEWAY_PUBLIC = "http://127.0.0.1:8080"
 
 
 def _trace_services(trace_id: str) -> set[str]:
+    # Docker 29.9.3 + local log driver: `--since` and a large `--tail` skip the newest lines of a busy container,
+    # a small `--tail` does not. The request is a few seconds old, so 300 lines per service is enough.
     out = subprocess.run(
-        ["docker", "compose", "logs", "--no-color", "--since", "2m", "gateway", "booking", "notification"],
+        ["docker", "compose", "logs", "--no-color", "--tail", "300", "gateway", "booking", "notification"],
         cwd=POC, capture_output=True, text=True, encoding="utf-8", errors="replace").stdout
     found = set()
     for line in out.splitlines():

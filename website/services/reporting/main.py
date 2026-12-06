@@ -18,11 +18,14 @@ from contextlib import asynccontextmanager
 from datetime import date, datetime, timezone
 
 import httpx
-from fastapi import FastAPI, Query, Request
+from fastapi import Depends, FastAPI, Query, Request
 from fastapi.responses import Response
 
 from reporting import util
+from shared.internal_guard import InternalKeyMiddleware
+from shared.internal_key import key_from_env
 from shared.authz import BadIdentity, identity
+from shared.audit_read import AuditQuery, read_audit
 from shared.common import create_pool, problem
 from shared.consume import consume_with_dlq
 from shared.events import EventBus
@@ -236,6 +239,9 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="YB Reporting", lifespan=lifespan)
+# B6-1b (D-44): X-Internal-Key on every request except /health; added first so the
+# access log (outer) records refusals. key_from_env() runs now: no secret, no start.
+app.add_middleware(InternalKeyMiddleware, key=key_from_env())
 app.add_middleware(TraceLogMiddleware)
 
 
@@ -247,6 +253,14 @@ async def bad_identity(request: Request, exc: BadIdentity):
 @app.get("/health")
 async def health():
     return {"status": "ok"}
+
+
+@app.get("/internal/v1/audit")
+async def internal_audit(request: Request, q: AuditQuery = Depends()):
+    """B6-5: this service's audit rows for the audit viewer. Service-internal only: any identity -> 403."""
+    if not identity(request).internal:
+        return problem(403, "Forbidden")
+    return await read_audit(state["pool"], "reporting", q)
 
 
 def _allowed(request: Request, *roles):

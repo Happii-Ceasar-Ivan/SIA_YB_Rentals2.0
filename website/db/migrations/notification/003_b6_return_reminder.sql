@@ -1,0 +1,5 @@
+-- B6-7b (D-43): the RETURN_REMINDER template (unpaid RETURN invoice, 24 h after the return).
+ALTER TABLE notification.emails DROP CONSTRAINT emails_template_check;
+ALTER TABLE notification.emails ADD CONSTRAINT emails_template_check CHECK (template IN
+  ('BOOKING_CONFIRMED','PAYMENT_RECEIVED','PICKUP_REMINDER','OVERDUE','RETURN_RECEIPT',
+   'RETURN_CHARGES_PAID','MAINTENANCE_WARNING','MAINTENANCE_DUE','DAMAGE_REPORTED','RETURN_REMINDER'));

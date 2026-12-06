@@ -28,11 +28,16 @@ def make_sweep(client: httpx.AsyncClient):
 
 async def main() -> None:
     pool = await create_pool()
-    async with httpx.AsyncClient(base_url=os.environ["FLEET_URL"], timeout=10.0) as client:
+    async with httpx.AsyncClient(base_url=os.environ["FLEET_URL"], timeout=10.0) as client, \
+            httpx.AsyncClient(base_url=os.environ["BILLING_URL"], timeout=8.0) as billing:
         sweep = make_sweep(client)
+
+        async def invoice_status(invoice_id: str):
+            return await jobs.billing_invoice_status(billing, invoice_id)
+
         while True:
             try:
-                done = await jobs.catch_up(pool, datetime.now(timezone.utc), sweep)
+                done = await jobs.catch_up(pool, datetime.now(timezone.utc), sweep, invoice_status=invoice_status)
                 if any(done.values()):
                     log.info("hours run", extra=done)
             except Exception:                   # DB or fleet down: the missing hours are retried next tick

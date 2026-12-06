@@ -1,0 +1,65 @@
+# B6 test-only override. The base docker-compose.yml publishes only the gateway (:8080),
+# mock-gateway checkout :8003, MinIO :9000 and Mailpit :8025. The integration and load tests also call services,
+# Postgres, Redis and RabbitMQ directly, and drive the test-only endpoints, so this file
+# republishes those ports on 127.0.0.1 and turns the test drivers on (B6-7a: + notification fault hook,
+# short notification retry pauses).
+# Use: tools/test-stack.ps1, or
+#   docker compose -f docker-compose.yml -f docker-compose.test.yml up -d
+# The tests set COMPOSE_FILE to base + this file themselves (tests/conftest.py, helpers.py).
+# Never use this file on a shared deployment.
+
+# B6-7a: short retry pauses for every service with an event consumer, and the consumer fault hook on.
+x-retry-env: &retryenv
+  RETRY_DELAYS_MS: "500,500,500"
+  CONSUMER_TEST_FAULTS: "1"
+  # B6-7b: outbox cleanup every 3 s instead of hourly (retention stays the 7-day default; the
+  # cleanup test backdates its own rows). Used by the relays of booking, billing, fleet, rental (customer sets the same variable on its own).
+  OUTBOX_CLEANUP_INTERVAL_SECONDS: "3"
+
+services:
+  postgres:
+    ports: ["127.0.0.1:5432:5432"]
+  redis:
+    ports: ["127.0.0.1:6379:6379"]
+  rabbitmq:
+    ports: ["127.0.0.1:5672:5672", "127.0.0.1:15672:15672"]
+  gateway:
+    # B6: every test shares the client IP 127.0.0.1, so the per-IP gateway limits are lifted here.
+    # The per-user booking limit stays at the production default (10/min); test_b6_gateway_ratelimit.py checks it.
+    environment:
+      RL_AVAILABILITY_PER_MIN: "100000"
+      RL_QUOTE_PER_MIN: "100000"
+      RL_BOOKING_IP_PER_MIN: "100000"
+  booking:
+    ports: ["127.0.0.1:8001:8001"]
+    environment: *retryenv
+  billing:
+    ports: ["127.0.0.1:8002:8002"]
+    environment: *retryenv
+  mock-gateway:
+    # :8003 (checkout page) is already published by the base file.
+    environment:
+      MOCK_GATEWAY_TEST_DRIVER: "1"
+  notification:
+    ports: ["127.0.0.1:8004:8004"]
+    environment:
+      <<: *retryenv
+      NOTIFICATION_TEST_FAULTS: "1"     # B6-7a: notification's own `_test_fail` hook (after the mails went out)
+  customer:
+    ports: ["127.0.0.1:8005:8005"]
+    environment:
+      OUTBOX_CLEANUP_INTERVAL_SECONDS: "3"     # B6 staff alert: customer has a relay (no consumer, so no retry env)
+  fleet:
+    ports: ["127.0.0.1:8006:8006"]
+    environment: *retryenv
+  rental:
+    ports: ["127.0.0.1:8007:8007"]
+    environment:
+      <<: *retryenv
+      RENTAL_TEST_DRIVER: "1"
+  reporting:
+    ports: ["127.0.0.1:8008:8008"]
+    environment: *retryenv
+  minio:
+    # :9000 is already published by the base file; add only the console.
+    ports: ["127.0.0.1:9001:9001"]

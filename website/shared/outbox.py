@@ -12,17 +12,46 @@ Delivery is at-least-once: a crash between "broker confirmed" and "row marked" p
 the row again. Every message keeps its stable `message_id`, and consumers deduplicate on
 it (or are idempotent by state). Only one relay per schema publishes at a time (advisory
 lock), so several uvicorn workers never publish the same rows at the same time.
+
+B6-7b cleanup: the relay loop also deletes rows that were PUBLISHED more than
+OUTBOX_RETENTION_DAYS ago (default 7; age measured on published_at), at most CLEANUP_BATCH rows
+per pass, at start-up and then once every OUTBOX_CLEANUP_INTERVAL_SECONDS (default 3600; the
+test stack shortens only the interval, never the retention). An unpublished row is never
+deleted: the WHERE clause skips it and the database role's RESTRICTIVE delete policy refuses it
+(migrations `NNN_b6_outbox_cleanup.sql`).
 """
 import asyncio
 import json
 import logging
+import os
+import time
 
 from shared.logging import current_traceparent, get_request_id
 
 log = logging.getLogger("outbox")
+CLEANUP_BATCH = 1000
+
+
+def retention_seconds() -> float:
+    return float(os.environ.get("OUTBOX_RETENTION_DAYS", "7")) * 86400
+
+
+def cleanup_interval_seconds() -> float:
+    return float(os.environ.get("OUTBOX_CLEANUP_INTERVAL_SECONDS", "3600"))
+
+
+def cleanup_sql(schema: str) -> str:
+    """$1 = retention in seconds, $2 = batch size. Only published rows older than the retention."""
+    if schema not in LOCK_IDS:
+        raise ValueError(f"unknown outbox schema {schema!r}")
+    return (f"""DELETE FROM {schema}.outbox WHERE id IN (
+                  SELECT id FROM {schema}.outbox
+                  WHERE published_at IS NOT NULL AND published_at < now() - make_interval(secs => $1)
+                  LIMIT $2)""")
 
 # Schema names are constants (never user input); each has its own relay lock id.
-LOCK_IDS = {"booking": 803_001, "billing": 803_002, "fleet": 803_003, "rental": 803_004}
+LOCK_IDS = {"booking": 803_001, "billing": 803_002, "fleet": 803_003, "rental": 803_004,
+            "customer": 803_005}
 
 
 async def enqueue(conn, schema: str, routing_key: str, payload: dict, message_id: str) -> None:
@@ -83,8 +112,22 @@ class OutboxRelay:
                     published += 1
         return published
 
+    async def cleanup_once(self) -> int:
+        """Delete one batch of published rows older than the retention. Returns how many."""
+        status = await self.pool.execute(cleanup_sql(self.schema), retention_seconds(), CLEANUP_BATCH)
+        return int(status.split()[-1])
+
     async def _loop(self) -> None:
+        next_cleanup = 0.0                 # first pass right after start-up
         while True:
+            if time.monotonic() >= next_cleanup:
+                next_cleanup = time.monotonic() + cleanup_interval_seconds()
+                try:
+                    n = await self.cleanup_once()
+                    if n:
+                        log.info("outbox cleanup", extra={"schema": self.schema, "deleted": n})
+                except Exception:          # never stops publishing; tried again next interval
+                    log.exception("outbox cleanup failed", extra={"schema": self.schema})
             self._wake.clear()
             try:
                 n = await self.run_once()

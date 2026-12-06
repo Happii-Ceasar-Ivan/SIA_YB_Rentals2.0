@@ -2,6 +2,7 @@
 customer-scoped reservations policy, POC integrity constraints intact.
 Runs psql inside the postgres container as each service role (password from .env)."""
 import subprocess
+import uuid
 
 import pytest
 from helpers import ENV, POC, psql
@@ -224,3 +225,57 @@ def test_reporting_schema_rls_forced_and_least_privilege():
         assert r.returncode != 0 and "permission denied" in r.stderr, role
     r = as_role("notification_svc", "DELETE FROM notification.emails WHERE false;")
     assert r.returncode != 0 and "permission denied" in r.stderr
+
+
+# ---- B6-7b: outbox cleanup. DELETE on the outbox only, and only published rows --------------
+RELAYED = ("booking", "billing", "fleet", "rental", "customer")      # the services with an outbox relay (shared/outbox.LOCK_IDS)
+
+
+def _lines(out: str) -> list[str]:
+    tags = ("BEGIN", "INSERT", "DELETE", "ROLLBACK", "COMMIT", "SET")
+    return [l for l in out.splitlines() if l and not l.startswith(tags)]
+
+
+@pytest.mark.parametrize("schema", RELAYED)
+def test_role_can_delete_only_published_outbox_rows(schema):
+    """As the service role, in one transaction that is rolled back (so the live relay never sees the rows):
+    an old UNPUBLISHED row survives the relay's own cleanup SQL AND a direct DELETE by id; an old published
+    row is removed by the cleanup."""
+    from shared.outbox import CLEANUP_BATCH, cleanup_sql
+    tag = uuid.uuid4().hex
+    cleanup = cleanup_sql(schema).replace("$1", str(7 * 86400)).replace("$2", str(CLEANUP_BATCH))
+    out = ok(f"{schema}_svc", f"""BEGIN;
+        INSERT INTO {schema}.outbox (routing_key, payload, message_id, created_at)
+          VALUES ('test.cleanup', '{{}}', 'unpub-{tag}', now() - interval '30 days');
+        INSERT INTO {schema}.outbox (routing_key, payload, message_id, created_at, published_at)
+          VALUES ('test.cleanup', '{{}}', 'pub-{tag}', now() - interval '30 days', now() - interval '8 days');
+        {cleanup};
+        DELETE FROM {schema}.outbox WHERE message_id = 'unpub-{tag}';
+        DELETE FROM {schema}.outbox WHERE published_at IS NULL AND message_id LIKE '%{tag}';
+        SELECT string_agg(message_id, ',' ORDER BY message_id) FROM {schema}.outbox WHERE message_id LIKE '%{tag}';
+        ROLLBACK;""")
+    assert _lines(out) == [f"unpub-{tag}"], out
+
+
+@pytest.mark.parametrize("schema", RELAYED)
+def test_outbox_is_the_only_deletable_table_and_truncate_stays_denied(schema):
+    role = f"{schema}_svc"
+    deletable = psql(f"""SELECT coalesce(string_agg(n.nspname || '.' || c.relname, ',' ORDER BY 1), '')
+                         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                         WHERE c.relkind = 'r' AND n.nspname IN ('booking','billing','fleet','rental','customer',
+                                                                 'notification','reporting')
+                           AND has_table_privilege('{role}', c.oid, 'DELETE')""")
+    assert deletable == f"{schema}.outbox", deletable          # audit_log, payments, invoices, rentals ...: no DELETE
+    r = as_role(role, f"TRUNCATE {schema}.outbox")
+    assert r.returncode != 0 and "permission denied" in r.stderr, r.stderr
+    # the delete policy is RESTRICTIVE (ANDed with the FOR ALL policy) and checks published_at
+    pol = psql(f"""SELECT permissive || ':' || cmd || ':' || qual FROM pg_policies
+                   WHERE schemaname = '{schema}' AND tablename = 'outbox' AND policyname = '{schema}_svc_delete_published_only'""")
+    assert pol == "RESTRICTIVE:DELETE:(published_at IS NOT NULL)", pol
+
+
+def test_unrelayed_outboxes_stay_without_delete():
+    """notification writes nothing to its outbox (no relay): no DELETE was granted there. (The customer outbox became
+    a relayed one with the B6 staff-change alert: it is covered by RELAYED above.)"""
+    for role, table in (("notification_svc", "notification.outbox"),):
+        assert psql(f"SELECT has_table_privilege('{role}', '{table}', 'DELETE')") == "f", role

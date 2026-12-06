@@ -26,13 +26,16 @@ from typing import Literal
 
 import asyncpg
 import httpx
-from fastapi import FastAPI, Header, Request
+from fastapi import Depends, FastAPI, Header, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from rental import jobs, photos
 from rules.overdue import hours_late_between
+from shared.internal_guard import InternalKeyMiddleware
+from shared.internal_key import key_from_env
 from shared.authz import BadIdentity, identity
+from shared.audit_read import AuditQuery, read_audit
 from shared.common import create_pool, problem
 from shared.consume import consume_with_dlq
 from shared.events import EventBus
@@ -150,6 +153,10 @@ async def _fleet_sweep() -> dict:
     return r.json()
 
 
+async def _invoice_status(invoice_id: str):
+    return await jobs.billing_invoice_status(state["billing"], invoice_id)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     state["pool"] = await create_pool()
@@ -174,6 +181,9 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="YB Rental", lifespan=lifespan)
+# B6-1b (D-44): X-Internal-Key on every request except /health; added first so the
+# access log (outer) records refusals. key_from_env() runs now: no secret, no start.
+app.add_middleware(InternalKeyMiddleware, key=key_from_env())
 app.add_middleware(TraceLogMiddleware)
 
 
@@ -190,6 +200,14 @@ async def unavailable(request: Request, exc: Unavailable):
 @app.get("/health")
 async def health():
     return {"status": "ok"}
+
+
+@app.get("/internal/v1/audit")
+async def internal_audit(request: Request, q: AuditQuery = Depends()):
+    """B6-5: this service's audit rows for the audit viewer. Service-internal only: any identity -> 403."""
+    if not identity(request).internal:
+        return problem(403, "Forbidden")
+    return await read_audit(state["pool"], "rental", q)
 
 
 # ---- helpers ----------------------------------------------------------------------------
@@ -588,8 +606,9 @@ async def return_rental(rental_id: uuid.UUID, body: ReturnIn, request: Request,
 if TEST_DRIVER:
     @app.post("/internal/v1/jobs/run")
     async def run_jobs(now: datetime, only: str = ""):
-        """NFR-REL-002 tests: run the hourly jobs as if the clock read `now`. `only` = comma list of job names."""
+        """NFR-REL-002 tests: run the hourly jobs as if the clock read `now`. `only` = comma list of job names
+        (overdue, pms, reminder, return_reminder); empty = all."""
         if now.tzinfo is None:
             return problem(422, "now needs a timezone")
         names = tuple(j for j in only.split(",") if j in jobs.JOBS) or jobs.JOBS
-        return await jobs.catch_up(state["pool"], now, _fleet_sweep, names)
+        return await jobs.catch_up(state["pool"], now, _fleet_sweep, names, invoice_status=_invoice_status)

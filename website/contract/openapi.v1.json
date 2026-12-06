@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "YB Rental public API",
-    "version": "1.0.0-b5",
-    "description": "Public API behind the gateway at /api/v1. Errors are application/problem+json. Roles: customer, branch_staff, fleet_admin, owner_admin, it_admin. Branch values are short codes `QC`, `MKT`, `NAIA` everywhere (D-24, B2 contract change: B1 used branch names). Gateway-level responses on every route: 413 body over 64 KiB, 502/504 upstream; protected routes also 401 and 403. Optional request headers `traceparent` and `X-Request-ID` are echoed back. Responses carry `Cache-Control: no-store`."
+    "version": "1.0.0-b6",
+    "description": "Public API behind the gateway at /api/v1. Errors are application/problem+json. Roles: customer, branch_staff, fleet_admin, owner_admin, it_admin. Branch values are short codes `QC`, `MKT`, `NAIA` everywhere (D-24, B2 contract change: B1 used branch names). Gateway-level responses on every route: 413 body over 64 KiB, 502/504 upstream; protected routes also 401 and 403; staff routes also 503 when the session check store is down (fail closed). Optional request headers `traceparent` and `X-Request-ID` are echoed back. Responses carry `Cache-Control: no-store`."
   },
   "servers": [
     {
@@ -33,6 +33,10 @@
     {
       "name": "Reporting",
       "description": "B5: dashboard and CSV export (owner_admin)."
+    },
+    {
+      "name": "Staff",
+      "description": "B6: desk and admin work queues."
     }
   ],
   "paths": {
@@ -700,6 +704,21 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Session check unavailable: the gateway cannot read the token-revocation store (Redis), so it refuses staff requests (fail closed). Customer routes are not affected. Retry later.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Service unavailable",
+                  "status": 503
+                }
+              }
+            }
           }
         }
       }
@@ -854,6 +873,21 @@
                   "type": "about:blank",
                   "title": "Upstream timeout",
                   "status": 504
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Session check unavailable: the gateway cannot read the token-revocation store (Redis), so it refuses staff requests (fail closed). Customer routes are not affected. Retry later.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Service unavailable",
+                  "status": 503
                 }
               }
             }
@@ -1827,6 +1861,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Staff accounts only: the new password is saved and old sessions are ended, but the session store could not be written; it is confirmed automatically within a minute. Do not reuse the link.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       }
@@ -2199,6 +2243,21 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Session check unavailable: the gateway cannot read the token-revocation store (Redis), so it refuses staff requests (fail closed). Customer routes are not affected. Retry later.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Service unavailable",
+                  "status": 503
+                }
+              }
+            }
           }
         }
       }
@@ -2534,6 +2593,172 @@
             }
           }
         }
+      },
+      "get": {
+        "operationId": "listLicenceQueue",
+        "summary": "Licence verification queue",
+        "x-roles": [
+          "branch_staff",
+          "fleet_admin",
+          "owner_admin"
+        ],
+        "description": "B6-9. Oldest first. A WORKLOAD filter, not an access boundary: any desk can still open and verify any licence by id. branch_staff see their own branch plus the shared queue (branch null) and get 403 when they ask for another branch; fleet_admin and owner_admin see all or one branch. Only the last 4 characters of the number are shown.",
+        "tags": [
+          "Staff"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "PENDING",
+                "VERIFIED",
+                "REJECTED"
+              ],
+              "default": "PENDING"
+            }
+          },
+          {
+            "name": "branch",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "QC",
+                "MKT",
+                "NAIA"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000,
+              "default": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LicenceQueuePage"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "id": "0d9c8b7a-6f5e-4d3c-b2a1-908172635443",
+                      "customer_name": "Maria Santos",
+                      "submitted_at": "2026-12-06T09:00:00+08:00",
+                      "expiry": "2028-05-31",
+                      "status": "PENDING",
+                      "branch": "QC",
+                      "number_masked": "****6789"
+                    }
+                  ],
+                  "total": 1,
+                  "limit": 50,
+                  "offset": 0
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid access token (also: a staff token ended by a disable, role change or reset).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Unauthorised",
+                  "status": 401,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Role not allowed, or a branch_staff asked for another branch.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Forbidden",
+                  "status": 403,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error. `errors` lists `{field, msg}`; submitted values are never echoed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Invalid request",
+                  "status": 422,
+                  "detail": "One or more fields are invalid",
+                  "errors": [
+                    {
+                      "field": "limit",
+                      "msg": "Input should be less than or equal to 100"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Session check unavailable: the gateway cannot read the token-revocation store (Redis), so it refuses staff requests (fail closed). Customer routes are not affected. Retry later.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Service unavailable",
+                  "status": 503
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/licences/{id}": {
@@ -2673,6 +2898,21 @@
                   "type": "about:blank",
                   "title": "Upstream timeout",
                   "status": 504
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Session check unavailable: the gateway cannot read the token-revocation store (Redis), so it refuses staff requests (fail closed). Customer routes are not affected. Retry later.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Service unavailable",
+                  "status": 503
                 }
               }
             }
@@ -2866,6 +3106,21 @@
                   "type": "about:blank",
                   "title": "Upstream timeout",
                   "status": 504
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Session check unavailable: the gateway cannot read the token-revocation store (Redis), so it refuses staff requests (fail closed). Customer routes are not affected. Retry later.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Service unavailable",
+                  "status": 503
                 }
               }
             }
@@ -3242,6 +3497,21 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Session check unavailable: the gateway cannot read the token-revocation store (Redis), so it refuses staff requests (fail closed). Customer routes are not affected. Retry later.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Service unavailable",
+                  "status": 503
+                }
+              }
+            }
           }
         }
       }
@@ -3384,6 +3654,21 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Session check unavailable: the gateway cannot read the token-revocation store (Redis), so it refuses staff requests (fail closed). Customer routes are not affected. Retry later.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Service unavailable",
+                  "status": 503
+                }
+              }
+            }
           }
         }
       }
@@ -3504,6 +3789,21 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Session check unavailable: the gateway cannot read the token-revocation store (Redis), so it refuses staff requests (fail closed). Customer routes are not affected. Retry later.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Service unavailable",
+                  "status": 503
+                }
+              }
+            }
           }
         }
       },
@@ -3616,6 +3916,21 @@
                   "title": "Unprocessable Entity",
                   "status": 422,
                   "detail": ""
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Session check unavailable: the gateway cannot read the token-revocation store (Redis), so it refuses staff requests (fail closed). Customer routes are not affected. Retry later.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Service unavailable",
+                  "status": 503
                 }
               }
             }
@@ -3742,6 +4057,21 @@
                   "title": "Unprocessable Entity",
                   "status": 422,
                   "detail": ""
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Session check unavailable: the gateway cannot read the token-revocation store (Redis), so it refuses staff requests (fail closed). Customer routes are not affected. Retry later.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Service unavailable",
+                  "status": 503
                 }
               }
             }
@@ -4110,6 +4440,21 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Session check unavailable: the gateway cannot read the token-revocation store (Redis), so it refuses staff requests (fail closed). Customer routes are not affected. Retry later.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Service unavailable",
+                  "status": 503
+                }
+              }
+            }
           }
         }
       }
@@ -4207,6 +4552,21 @@
                   "title": "Vehicle not found",
                   "status": 404,
                   "detail": ""
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Session check unavailable: the gateway cannot read the token-revocation store (Redis), so it refuses staff requests (fail closed). Customer routes are not affected. Retry later.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Service unavailable",
+                  "status": 503
                 }
               }
             }
@@ -4322,6 +4682,21 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Session check unavailable: the gateway cannot read the token-revocation store (Redis), so it refuses staff requests (fail closed). Customer routes are not affected. Retry later.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Service unavailable",
+                  "status": 503
+                }
+              }
+            }
           }
         },
         "requestBody": {
@@ -4427,6 +4802,21 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Session check unavailable: the gateway cannot read the token-revocation store (Redis), so it refuses staff requests (fail closed). Customer routes are not affected. Retry later.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Service unavailable",
+                  "status": 503
+                }
+              }
+            }
           }
         }
       }
@@ -4519,6 +4909,21 @@
                   "title": "Rental not found",
                   "status": 404,
                   "detail": ""
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Session check unavailable: the gateway cannot read the token-revocation store (Redis), so it refuses staff requests (fail closed). Customer routes are not affected. Retry later.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Service unavailable",
+                  "status": 503
                 }
               }
             }
@@ -4633,6 +5038,21 @@
                   "title": "Rental is closed",
                   "status": 409,
                   "detail": ""
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Session check unavailable: the gateway cannot read the token-revocation store (Redis), so it refuses staff requests (fail closed). Customer routes are not affected. Retry later.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Service unavailable",
+                  "status": 503
                 }
               }
             }
@@ -5222,6 +5642,21 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Session check unavailable: the gateway cannot read the token-revocation store (Redis), so it refuses staff requests (fail closed). Customer routes are not affected. Retry later.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Service unavailable",
+                  "status": 503
+                }
+              }
+            }
           }
         }
       }
@@ -5261,10 +5696,17 @@
                           "depth": {
                             "type": "integer"
                           }
-                        }
+                        },
+                        "required": [
+                          "queue",
+                          "depth"
+                        ]
                       }
                     }
-                  }
+                  },
+                  "required": [
+                    "items"
+                  ]
                 },
                 "example": {
                   "items": [
@@ -5312,6 +5754,21 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Session check unavailable: the gateway cannot read the token-revocation store (Redis), so it refuses staff requests (fail closed). Customer routes are not affected. Retry later.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Service unavailable",
+                  "status": 503
+                }
+              }
+            }
           }
         }
       }
@@ -5344,7 +5801,10 @@
                 "rental.booking.q.dlq",
                 "booking.rental.q.dlq",
                 "fleet.rental.q.dlq",
-                "reporting.q.dlq"
+                "reporting.q.dlq",
+                "booking.payment.q.dlq",
+                "booking.fleet.q.dlq",
+                "billing.booking.q.dlq"
               ]
             }
           },
@@ -5409,7 +5869,15 @@
                             "type": "integer"
                           },
                           "body": {}
-                        }
+                        },
+                        "required": [
+                          "message_id",
+                          "queue",
+                          "error",
+                          "original_routing_key",
+                          "retries",
+                          "body"
+                        ]
                       }
                     },
                     "next_offset": {
@@ -5418,7 +5886,12 @@
                         "null"
                       ]
                     }
-                  }
+                  },
+                  "required": [
+                    "queue",
+                    "items",
+                    "next_offset"
+                  ]
                 },
                 "example": {
                   "queue": "rental.booking.q.dlq",
@@ -5502,6 +5975,21 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Session check unavailable: the gateway cannot read the token-revocation store (Redis), so it refuses staff requests (fail closed). Customer routes are not affected. Retry later.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Service unavailable",
+                  "status": 503
+                }
+              }
+            }
           }
         }
       }
@@ -5534,7 +6022,10 @@
                 "rental.booking.q.dlq",
                 "booking.rental.q.dlq",
                 "fleet.rental.q.dlq",
-                "reporting.q.dlq"
+                "reporting.q.dlq",
+                "booking.payment.q.dlq",
+                "booking.fleet.q.dlq",
+                "billing.booking.q.dlq"
               ]
             }
           }
@@ -5577,7 +6068,12 @@
                     "queue": {
                       "type": "string"
                     }
-                  }
+                  },
+                  "required": [
+                    "replayed",
+                    "message_id",
+                    "queue"
+                  ]
                 },
                 "example": {
                   "replayed": true,
@@ -5631,6 +6127,21 @@
                   "title": "Message not found in this queue",
                   "status": 404,
                   "detail": ""
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Session check unavailable: the gateway cannot read the token-revocation store (Redis), so it refuses staff requests (fail closed). Customer routes are not affected. Retry later.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Service unavailable",
+                  "status": 503
                 }
               }
             }
@@ -5695,7 +6206,195 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "type": "object",
+                  "properties": {
+                    "period": {
+                      "type": "object",
+                      "properties": {
+                        "from": {
+                          "type": "string",
+                          "format": "date"
+                        },
+                        "to": {
+                          "type": "string",
+                          "format": "date"
+                        },
+                        "timezone": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "from",
+                        "to",
+                        "timezone"
+                      ]
+                    },
+                    "branch": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "bookings": {
+                      "type": "object",
+                      "properties": {
+                        "created": {
+                          "type": "integer"
+                        },
+                        "confirmed": {
+                          "type": "integer"
+                        },
+                        "cancelled": {
+                          "type": "integer"
+                        },
+                        "expired": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "created",
+                        "confirmed",
+                        "cancelled",
+                        "expired"
+                      ]
+                    },
+                    "revenue": {
+                      "type": "object",
+                      "properties": {
+                        "paid": {
+                          "type": "number"
+                        },
+                        "refunded": {
+                          "type": "number"
+                        },
+                        "net": {
+                          "type": "number"
+                        },
+                        "reservation": {
+                          "type": "number"
+                        },
+                        "return": {
+                          "type": "number"
+                        },
+                        "currency": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "paid",
+                        "refunded",
+                        "net",
+                        "reservation",
+                        "return",
+                        "currency"
+                      ]
+                    },
+                    "utilisation": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "branch": {
+                            "type": "string"
+                          },
+                          "vehicle_class": {
+                            "type": "string"
+                          },
+                          "vehicles": {
+                            "type": "integer"
+                          },
+                          "rented_hours": {
+                            "type": "number"
+                          },
+                          "available_hours": {
+                            "type": "number"
+                          },
+                          "utilisation_pct": {
+                            "type": "number"
+                          },
+                          "band": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "branch",
+                          "vehicle_class",
+                          "vehicles",
+                          "rented_hours",
+                          "available_hours",
+                          "utilisation_pct",
+                          "band"
+                        ]
+                      }
+                    },
+                    "overdue": {
+                      "type": "object",
+                      "properties": {
+                        "count": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "count"
+                      ]
+                    },
+                    "fleet_status": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "branch": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string"
+                          },
+                          "count": {
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "branch",
+                          "status",
+                          "count"
+                        ]
+                      }
+                    },
+                    "outstanding_return_charges": {
+                      "type": "object",
+                      "properties": {
+                        "count": {
+                          "type": "integer"
+                        },
+                        "amount": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "count",
+                        "amount"
+                      ]
+                    },
+                    "target_band_pct": {
+                      "type": "array",
+                      "items": {
+                        "type": "number"
+                      },
+                      "minItems": 2,
+                      "maxItems": 2
+                    }
+                  },
+                  "required": [
+                    "period",
+                    "branch",
+                    "bookings",
+                    "revenue",
+                    "utilisation",
+                    "overdue",
+                    "fleet_status",
+                    "outstanding_return_charges",
+                    "target_band_pct"
+                  ]
                 },
                 "example": {
                   "period": {
@@ -5798,6 +6497,21 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Session check unavailable: the gateway cannot read the token-revocation store (Redis), so it refuses staff requests (fail closed). Customer routes are not affected. Retry later.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Service unavailable",
+                  "status": 503
+                }
+              }
+            }
           }
         }
       }
@@ -5825,7 +6539,38 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "branch": {
+                            "type": "string"
+                          },
+                          "vehicle_class": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string"
+                          },
+                          "count": {
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "branch",
+                          "vehicle_class",
+                          "status",
+                          "count"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ]
                 },
                 "example": {
                   "items": [
@@ -5868,6 +6613,21 @@
                   "title": "Forbidden",
                   "status": 403,
                   "detail": ""
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Session check unavailable: the gateway cannot read the token-revocation store (Redis), so it refuses staff requests (fail closed). Customer routes are not affected. Retry later.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Service unavailable",
+                  "status": 503
                 }
               }
             }
@@ -5934,6 +6694,14 @@
                   "type": "string"
                 }
               }
+            },
+            "headers": {
+              "Content-Disposition": {
+                "description": "`attachment; filename=...`. Exposed to the browser by CORS.",
+                "schema": {
+                  "type": "string"
+                }
+              }
             }
           },
           "401": {
@@ -5980,6 +6748,1041 @@
                   "title": "Too many rows",
                   "status": 422,
                   "detail": "Choose a shorter date range"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Session check unavailable: the gateway cannot read the token-revocation store (Redis), so it refuses staff requests (fail closed). Customer routes are not affected. Retry later.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Service unavailable",
+                  "status": 503
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/audit": {
+      "get": {
+        "operationId": "listAuditLog",
+        "summary": "Audit log (all services)",
+        "x-roles": [
+          "it_admin",
+          "owner_admin"
+        ],
+        "description": "FR-ADM-002. Rows of all 7 services merged, newest first (`at` DESC, then service, then id DESC). `from`/`to` are Asia/Manila days, both inclusive, at most 366 days; `offset + limit` at most 1000. If one source is down the answer is 503, never a short page. Every call is itself audited (`audit.view`). owner_admin sees free text masked; it_admin sees an allow-listed `detail` and no customer actor ids.",
+        "tags": [
+          "Admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "service",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "booking",
+                "billing",
+                "customer",
+                "fleet",
+                "rental",
+                "notification",
+                "reporting"
+              ]
+            },
+            "description": "Only this service."
+          },
+          {
+            "name": "actor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 64
+            }
+          },
+          {
+            "name": "action",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 64,
+              "pattern": "^[a-z_.]+$"
+            },
+            "description": "Prefix match, e.g. `dlq.`."
+          },
+          {
+            "name": "entity",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 32,
+              "pattern": "^[a-z_]+$"
+            }
+          },
+          {
+            "name": "entity_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 64
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "description": "First day, Asia/Manila."
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "description": "Last day, inclusive."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditPage"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "service": "billing",
+                      "id": 42,
+                      "at": "2026-12-06T03:10:00+00:00",
+                      "actor_id": "9b0f2c1e-7d4a-4b8e-9c3d-1a2b3c4d5e6f",
+                      "actor_role": "owner_admin",
+                      "action": "invoice.waiver",
+                      "entity": "invoice",
+                      "entity_id": "7c1e0a52-3a52-4a16-8a43-2b4f6f0c9d11",
+                      "detail": {
+                        "amount": 50000,
+                        "reason": "[removed]"
+                      }
+                    }
+                  ],
+                  "total": 317,
+                  "limit": 50,
+                  "offset": 0
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid access token (also: a staff token ended by a disable, role change or reset).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Unauthorised",
+                  "status": 401,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Role not allowed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Forbidden",
+                  "status": 403,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error. `errors` lists `{field, msg}`; submitted values are never echoed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Invalid request",
+                  "status": 422,
+                  "detail": "One or more fields are invalid",
+                  "errors": [
+                    {
+                      "field": "limit",
+                      "msg": "Input should be less than or equal to 100"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "One audit source did not answer; `detail` names the service. No partial page is returned.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Audit source unavailable",
+                  "status": 503,
+                  "detail": "reporting"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/users": {
+      "get": {
+        "operationId": "listStaffUsers",
+        "summary": "Staff accounts",
+        "x-roles": [
+          "it_admin"
+        ],
+        "description": "FR-ADM-001. Staff accounts only: customers are never listed. `q` matches email or name (case-insensitive).",
+        "tags": [
+          "Admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            }
+          },
+          {
+            "name": "role",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "branch_staff",
+                "fleet_admin",
+                "owner_admin",
+                "it_admin"
+              ]
+            }
+          },
+          {
+            "name": "branch",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "QC",
+                "MKT",
+                "NAIA"
+              ]
+            }
+          },
+          {
+            "name": "disabled",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000,
+              "default": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffUserPage"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "id": "7c1e0a52-3a52-4a16-8a43-2b4f6f0c9d11",
+                      "email": "desk.qc@ybrental.example",
+                      "name": "Desk QC",
+                      "role": "branch_staff",
+                      "branch": "QC",
+                      "disabled": false,
+                      "mfa_enabled": true,
+                      "created_at": "2026-12-06T09:00:00+08:00",
+                      "last_login_at": null
+                    }
+                  ],
+                  "total": 1
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid access token (also: a staff token ended by a disable, role change or reset).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Unauthorised",
+                  "status": 401,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Role not allowed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Forbidden",
+                  "status": 403,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error. `errors` lists `{field, msg}`; submitted values are never echoed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Invalid request",
+                  "status": 422,
+                  "detail": "One or more fields are invalid",
+                  "errors": [
+                    {
+                      "field": "limit",
+                      "msg": "Input should be less than or equal to 100"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Session check unavailable: the gateway cannot read the token-revocation store (Redis), so it refuses staff requests (fail closed). Customer routes are not affected. Retry later.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Service unavailable",
+                  "status": 503
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "createStaffUser",
+        "summary": "Create a staff account",
+        "x-roles": [
+          "it_admin"
+        ],
+        "description": "FR-ADM-001. Creates an account with a random discarded password and emails a setup link (24 h, single use, in the URL fragment). The first login then asks for TOTP enrolment. A duplicate email, of any account, is 409 without saying which kind. Audited (`user.create`). 60 calls per hour per admin.",
+        "tags": [
+          "Admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StaffUserIn"
+              },
+              "example": {
+                "email": "desk.qc@ybrental.example",
+                "name": "Desk QC",
+                "role": "branch_staff",
+                "branch": "QC"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffUserCreated"
+                },
+                "example": {
+                  "id": "7c1e0a52-3a52-4a16-8a43-2b4f6f0c9d11",
+                  "email": "desk.qc@ybrental.example",
+                  "name": "Desk QC",
+                  "role": "branch_staff",
+                  "branch": "QC",
+                  "disabled": false,
+                  "mfa_enabled": false,
+                  "setup_link_sent": true
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid access token (also: a staff token ended by a disable, role change or reset).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Unauthorised",
+                  "status": 401,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Role not allowed. Also returned (detail \"owner_admin accounts are managed outside the API\") when the request would create or promote to an owner_admin account, or when the target account is an owner_admin: those accounts are managed only with the ops CLI and are read-only here.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Forbidden",
+                  "status": 403,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The email is in use.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Email already registered",
+                  "status": 409,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error. `errors` lists `{field, msg}`; submitted values are never echoed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Invalid request",
+                  "status": 422,
+                  "detail": "One or more fields are invalid",
+                  "errors": [
+                    {
+                      "field": "limit",
+                      "msg": "Input should be less than or equal to 100"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "More than 60 user-management calls in one hour by this admin. Header `Retry-After`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Too many attempts",
+                  "status": 429,
+                  "detail": "Try again later"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Session check unavailable: the gateway cannot read the token-revocation store (Redis), so it refuses staff requests (fail closed). Customer routes are not affected. Retry later.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Service unavailable",
+                  "status": 503
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/users/{id}": {
+      "patch": {
+        "operationId": "updateStaffUser",
+        "summary": "Change role, branch or disabled",
+        "x-roles": [
+          "it_admin"
+        ],
+        "description": "FR-ADM-001. Role or branch change and disabling end every session of the account at once (refresh tokens revoked, open links voided, access tokens refused by the gateway). Audited (`user.update`, `user.disable`, `user.enable`) with before/after. A request that changes nothing is 200 without audit.",
+        "tags": [
+          "Admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StaffUserPatch"
+              },
+              "example": {
+                "disabled": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated (or unchanged).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffUser"
+                },
+                "example": {
+                  "id": "7c1e0a52-3a52-4a16-8a43-2b4f6f0c9d11",
+                  "email": "desk.qc@ybrental.example",
+                  "name": "Desk QC",
+                  "role": "branch_staff",
+                  "branch": "QC",
+                  "disabled": false,
+                  "mfa_enabled": true,
+                  "created_at": "2026-12-06T09:00:00+08:00",
+                  "last_login_at": null
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid access token (also: a staff token ended by a disable, role change or reset).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Unauthorised",
+                  "status": 401,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Role not allowed. Also returned (detail \"owner_admin accounts are managed outside the API\") when the request would create or promote to an owner_admin account, or when the target account is an owner_admin: those accounts are managed only with the ops CLI and are read-only here.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Forbidden",
+                  "status": 403,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id, or the id belongs to a customer (identical answer).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "User not found",
+                  "status": 404,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Self disable/demote, or the last active it_admin.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "At least one active IT admin must remain",
+                  "status": 409,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error. `errors` lists `{field, msg}`; submitted values are never echoed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Invalid request",
+                  "status": 422,
+                  "detail": "One or more fields are invalid",
+                  "errors": [
+                    {
+                      "field": "limit",
+                      "msg": "Input should be less than or equal to 100"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "More than 60 user-management calls in one hour by this admin. Header `Retry-After`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Too many attempts",
+                  "status": 429,
+                  "detail": "Try again later"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Session check unavailable: the gateway cannot read the token-revocation store (Redis), so it refuses staff requests (fail closed). Customer routes are not affected. Retry later. PATCH and the two resets also answer 503 \"Session cut-off not confirmed\" when the change was saved but the session store could not be written (3 tries): repeat the request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Service unavailable",
+                  "status": 503
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/users/{id}/reset-password": {
+      "post": {
+        "operationId": "resetStaffPassword",
+        "summary": "Send a new setup link",
+        "x-roles": [
+          "it_admin"
+        ],
+        "description": "FR-ADM-001. Replaces the password with a random one, ends all sessions and emails a setup link. Audited (`user.reset_password`). Not allowed on your own account (409) or on a disabled account (409).",
+        "tags": [
+          "Admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Link queued for sending.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupLinkSent"
+                },
+                "example": {
+                  "setup_link_sent": true
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid access token (also: a staff token ended by a disable, role change or reset).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Unauthorised",
+                  "status": 401,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Role not allowed. Also returned (detail \"owner_admin accounts are managed outside the API\") when the request would create or promote to an owner_admin account, or when the target account is an owner_admin: those accounts are managed only with the ops CLI and are read-only here.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Forbidden",
+                  "status": 403,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id, or the id belongs to a customer (identical answer).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "User not found",
+                  "status": 404,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Own account, or the account is disabled.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Enable the account first",
+                  "status": 409,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "More than 60 user-management calls in one hour by this admin. Header `Retry-After`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Too many attempts",
+                  "status": 429,
+                  "detail": "Try again later"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Session check unavailable: the gateway cannot read the token-revocation store (Redis), so it refuses staff requests (fail closed). Customer routes are not affected. Retry later. PATCH and the two resets also answer 503 \"Session cut-off not confirmed\" when the change was saved but the session store could not be written (3 tries): repeat the request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Service unavailable",
+                  "status": 503
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/users/{id}/reset-totp": {
+      "post": {
+        "operationId": "resetStaffTotp",
+        "summary": "Reset the authenticator and send a setup link",
+        "x-roles": [
+          "it_admin"
+        ],
+        "description": "FR-ADM-001. Clears the TOTP secret AND forces a new password (same link as reset-password), so a stolen password cannot enrol a new authenticator. Audited (`user.reset_totp`). Not allowed on your own account (409) or on a disabled account (409).",
+        "tags": [
+          "Admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Link queued for sending.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupLinkSent"
+                },
+                "example": {
+                  "setup_link_sent": true
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid access token (also: a staff token ended by a disable, role change or reset).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Unauthorised",
+                  "status": 401,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Role not allowed. Also returned (detail \"owner_admin accounts are managed outside the API\") when the request would create or promote to an owner_admin account, or when the target account is an owner_admin: those accounts are managed only with the ops CLI and are read-only here.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Forbidden",
+                  "status": 403,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id, or the id belongs to a customer (identical answer).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "User not found",
+                  "status": 404,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Own account, or the account is disabled.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Enable the account first",
+                  "status": 409,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "More than 60 user-management calls in one hour by this admin. Header `Retry-After`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Too many attempts",
+                  "status": 429,
+                  "detail": "Try again later"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Session check unavailable: the gateway cannot read the token-revocation store (Redis), so it refuses staff requests (fail closed). Customer routes are not affected. Retry later. PATCH and the two resets also answer 503 \"Session cut-off not confirmed\" when the change was saved but the session store could not be written (3 tries): repeat the request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Service unavailable",
+                  "status": 503
                 }
               }
             }
@@ -6337,6 +8140,7 @@
             ],
             "enum": [
               "CUSTOMER",
+              "STAFF",
               "HOLD_EXPIRED",
               null
             ]
@@ -6400,7 +8204,13 @@
             "type": "string",
             "format": "date-time"
           }
-        }
+        },
+        "required": [
+          "gateway_ref",
+          "amount",
+          "provider",
+          "received_at"
+        ]
       },
       "Invoice": {
         "type": "object",
@@ -6459,6 +8269,7 @@
             "enum": [
               "CANCELLED",
               "HOLD_EXPIRED",
+              "FULLY_WAIVED",
               null
             ]
           },
@@ -6868,7 +8679,13 @@
               "null"
             ]
           }
-        }
+        },
+        "required": [
+          "id",
+          "status",
+          "expiry",
+          "reason"
+        ]
       },
       "Me": {
         "type": "object",
@@ -7008,6 +8825,19 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 200
+          },
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "QC",
+              "MKT",
+              "NAIA",
+              null
+            ],
+            "description": "Pickup branch of the booking in progress. Omit or null = shared queue, visible to every desk."
           }
         },
         "required": [
@@ -7403,7 +9233,8 @@
           "cancel_reason": {
             "type": "string",
             "enum": [
-              "CUSTOMER"
+              "CUSTOMER",
+              "STAFF"
             ]
           },
           "previous_status": {
@@ -7623,7 +9454,8 @@
             "minimum": 0
           }
         },
-        "description": "At least one field. Retire = status RETIRED; move = branch."
+        "description": "At least one field. Retire = status RETIRED; move = branch.",
+        "minProperties": 1
       },
       "InvoiceLine": {
         "type": "object",
@@ -7885,7 +9717,16 @@
           "photos": {
             "type": "integer"
           }
-        }
+        },
+        "required": [
+          "rental_id",
+          "status",
+          "released_at",
+          "vehicle_id",
+          "odometer_km",
+          "fuel",
+          "photos"
+        ]
       },
       "DamageIn": {
         "type": "object",
@@ -8043,7 +9884,19 @@
             ],
             "description": "A second invoice (kind RETURN) when a penalty or drop-off extra is due; null when nothing is due. The customer pays it through POST /invoices/{id}/checkout."
           }
-        }
+        },
+        "required": [
+          "rental_id",
+          "status",
+          "returned_at",
+          "return_branch",
+          "odometer_km",
+          "fuel",
+          "hours_late",
+          "dropoff_pending",
+          "damage_report_id",
+          "return_invoice"
+        ]
       },
       "RentalSummary": {
         "type": "object",
@@ -8100,7 +9953,20 @@
             "type": "integer",
             "description": "Only in the dashboard's overdue list."
           }
-        }
+        },
+        "required": [
+          "rental_id",
+          "reservation_id",
+          "status",
+          "vehicle_id",
+          "plate",
+          "vehicle_class",
+          "pickup_branch",
+          "return_branch",
+          "start",
+          "end",
+          "invoice_id"
+        ]
       },
       "Rental": {
         "allOf": [
@@ -8212,7 +10078,23 @@
                   "null"
                 ]
               }
-            }
+            },
+            "required": [
+              "customer_id",
+              "released_at",
+              "release_odometer_km",
+              "release_fuel",
+              "overdue_at",
+              "returned_at",
+              "actual_return_branch",
+              "return_odometer_km",
+              "return_fuel",
+              "hours_late",
+              "dropoff_pending",
+              "return_invoice_id",
+              "photos",
+              "damage_report"
+            ]
           }
         ]
       },
@@ -8225,7 +10107,10 @@
               "$ref": "#/components/schemas/RentalSummary"
             }
           }
-        }
+        },
+        "required": [
+          "items"
+        ]
       },
       "TodayBoard": {
         "type": "object",
@@ -8270,9 +10155,23 @@
               "overdue": {
                 "type": "integer"
               }
-            }
+            },
+            "required": [
+              "pickups",
+              "returns",
+              "overdue"
+            ]
           }
-        }
+        },
+        "required": [
+          "branch",
+          "date",
+          "timezone",
+          "pickups",
+          "returns",
+          "overdue",
+          "counts"
+        ]
       },
       "PresignRentalPhotoIn": {
         "type": "object",
@@ -8315,7 +10214,15 @@
             "type": "string",
             "format": "date-time"
           }
-        }
+        },
+        "required": [
+          "id",
+          "kind",
+          "odometer_km",
+          "notes",
+          "recorded_by",
+          "performed_at"
+        ]
       },
       "Maintenance": {
         "type": "object",
@@ -8349,7 +10256,16 @@
               "$ref": "#/components/schemas/MaintenanceRecord"
             }
           }
-        }
+        },
+        "required": [
+          "vehicle_id",
+          "odometer_km",
+          "odometer_at_last_pms",
+          "since_pms_km",
+          "pms_status",
+          "next_pms_due_at_km",
+          "records"
+        ]
       },
       "MaintenanceIn": {
         "type": "object",
@@ -8368,7 +10284,401 @@
             ],
             "maxLength": 1000
           }
+        },
+        "required": []
+      },
+      "AuditItem": {
+        "type": "object",
+        "description": "One audit row. `actor_role` is the actor's CURRENT role (looked up at read time), `system` for system/gateway/cli, null if unknown. For an it_admin: `actor_id` is null for customer actors, and `detail` keeps only allow-listed keys (others show `[removed]`).",
+        "properties": {
+          "service": {
+            "type": "string",
+            "enum": [
+              "booking",
+              "billing",
+              "customer",
+              "fleet",
+              "rental",
+              "notification",
+              "reporting"
+            ]
+          },
+          "id": {
+            "type": "integer"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "actor_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "actor_role": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "action": {
+            "type": "string"
+          },
+          "entity": {
+            "type": "string"
+          },
+          "entity_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "detail": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "service",
+          "id",
+          "at",
+          "actor_id",
+          "actor_role",
+          "action",
+          "entity",
+          "entity_id",
+          "detail"
+        ]
+      },
+      "AuditPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AuditItem"
+            }
+          },
+          "total": {
+            "type": "integer"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "offset": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ]
+      },
+      "StaffUser": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "email": {
+            "type": "string",
+            "format": "email"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "branch_staff",
+              "fleet_admin",
+              "owner_admin",
+              "it_admin"
+            ]
+          },
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "QC",
+              "MKT",
+              "NAIA",
+              null
+            ]
+          },
+          "disabled": {
+            "type": "boolean"
+          },
+          "mfa_enabled": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "last_login_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "email",
+          "name",
+          "role",
+          "branch",
+          "disabled",
+          "mfa_enabled",
+          "created_at",
+          "last_login_at"
+        ]
+      },
+      "StaffUserPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StaffUser"
+            }
+          },
+          "total": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ]
+      },
+      "StaffUserIn": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "`branch` is required for branch_staff and refused for the other roles. Unknown fields are refused (422).",
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "branch_staff",
+              "fleet_admin",
+              "owner_admin",
+              "it_admin"
+            ]
+          },
+          "branch": {
+            "type": "string",
+            "enum": [
+              "QC",
+              "MKT",
+              "NAIA"
+            ]
+          }
+        },
+        "required": [
+          "email",
+          "name",
+          "role"
+        ]
+      },
+      "StaffUserPatch": {
+        "type": "object",
+        "additionalProperties": false,
+        "minProperties": 1,
+        "description": "At least one field. A role or branch change, or disabling, ends the account's sessions at once. Enabling does not. You cannot disable or demote yourself, nor the last active it_admin (409).",
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "branch_staff",
+              "fleet_admin",
+              "owner_admin",
+              "it_admin"
+            ]
+          },
+          "branch": {
+            "type": "string",
+            "enum": [
+              "QC",
+              "MKT",
+              "NAIA"
+            ]
+          },
+          "disabled": {
+            "type": "boolean"
+          }
         }
+      },
+      "StaffUserCreated": {
+        "type": "object",
+        "description": "The new account. No password or link is returned: the setup link goes to the account's email (valid 24 h, single use).",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "email": {
+            "type": "string",
+            "format": "email"
+          },
+          "name": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "branch_staff",
+              "fleet_admin",
+              "owner_admin",
+              "it_admin"
+            ]
+          },
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "QC",
+              "MKT",
+              "NAIA",
+              null
+            ]
+          },
+          "disabled": {
+            "type": "boolean"
+          },
+          "mfa_enabled": {
+            "type": "boolean"
+          },
+          "setup_link_sent": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "email",
+          "name",
+          "role",
+          "branch",
+          "disabled",
+          "mfa_enabled",
+          "setup_link_sent"
+        ]
+      },
+      "SetupLinkSent": {
+        "type": "object",
+        "properties": {
+          "setup_link_sent": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "setup_link_sent"
+        ]
+      },
+      "LicenceQueueItem": {
+        "type": "object",
+        "description": "No full number, image or user id: the desk opens the licence by id for those.",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "customer_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "submitted_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expiry": {
+            "type": "string",
+            "format": "date"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "VERIFIED",
+              "REJECTED"
+            ]
+          },
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "QC",
+              "MKT",
+              "NAIA",
+              null
+            ]
+          },
+          "number_masked": {
+            "type": "string",
+            "example": "****6789"
+          }
+        },
+        "required": [
+          "id",
+          "customer_name",
+          "submitted_at",
+          "expiry",
+          "status",
+          "branch",
+          "number_masked"
+        ]
+      },
+      "LicenceQueuePage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LicenceQueueItem"
+            }
+          },
+          "total": {
+            "type": "integer"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "offset": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ]
       }
     }
   }

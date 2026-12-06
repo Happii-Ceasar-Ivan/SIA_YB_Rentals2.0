@@ -1,5 +1,5 @@
 # Load scripts
-Run (stack up via `docker compose up -d`): `python tests/load/run_load.py --runs 3`
+Run (TEST stack up via `.\tools\test-stack.ps1`, i.e. `docker compose -f docker-compose.yml -f docker-compose.test.yml up -d`; B6: the base file alone does not publish the service ports): `python tests/load/run_load.py --runs 3`
 Needs `httpx`; uses `docker compose exec postgres` for DB counts. Outputs go to `results/`.
 - `load_run_<i>.json`: one run. Keys `TC-02`, `TC-05`, `TC-11`.
 - TC-02: 50 concurrent bookings on one vehicle/window. `201`/`409`/`other` = HTTP status counts (errors count as other); `db_rows` = overlapping rows in DB; `pass` = 1x201, 49x409, 1 row.

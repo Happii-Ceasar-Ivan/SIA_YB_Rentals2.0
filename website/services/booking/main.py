@@ -34,18 +34,20 @@ from typing import Literal
 import asyncpg
 import httpx
 import redis.asyncio as aioredis
-from fastapi import FastAPI, Header, Query, Request
+from fastapi import Depends, FastAPI, Header, Query, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field, model_validator
 
 from rules.pricing import build_quote
+from shared.internal_guard import InternalKeyMiddleware
+from shared.internal_key import key_from_env
 from shared.authz import BadIdentity, can_read, identity
+from shared.audit_read import AuditQuery, read_audit
 from shared.common import create_pool, problem
 from shared.consume import consume_with_dlq
 from shared.events import EventBus
 from shared.outbox import OutboxRelay, enqueue
-from shared.logging import (TraceLogMiddleware, outgoing_headers, reset_context,
-                            set_context_from_headers, setup_logging)
+from shared.logging import TraceLogMiddleware, outgoing_headers, setup_logging
 
 setup_logging("booking")
 
@@ -182,69 +184,52 @@ async def _hold_sweeper() -> None:
             log.exception("hold sweep failed")
 
 
-async def on_payment_confirmed(message) -> None:
-    """billing.payment.confirmed -> reservation CONFIRMED, publish booking.confirmed."""
-    tokens = set_context_from_headers(message.headers)
-    try:
-        await _on_payment_confirmed(message)
-    finally:
-        reset_context(tokens)
+async def on_payment_confirmed(evt: dict, routing_key: str) -> None:
+    """billing.payment.confirmed -> reservation CONFIRMED, publish booking.confirmed.
+    B6-7a: runs under consume_with_dlq (raises -> retries -> booking.payment.q.dlq). Idempotent: the status
+    guard and the outbox row (fixed message id) commit together, so a redelivery changes nothing."""
+    log.info("payment confirmed", extra={"reservation_id": evt.get("reservation_id")})
+    async with state["pool"].acquire() as conn:
+        async with conn.transaction():
+            row = await conn.fetchrow(
+                """UPDATE booking.reservations SET status = 'CONFIRMED'
+                   WHERE id = $1 AND status = 'PENDING_PAYMENT'
+                   RETURNING id, vehicle_id, customer_id""",
+                uuid.UUID(evt["reservation_id"]),
+            )
+            if row:  # only the first delivery changes state (idempotent consumer)
+                full = await conn.fetchrow(
+                    """SELECT r.start_at, r.end_at, r.return_branch, r.invoice_id, r.dropoff_fee_pending,
+                              v.branch, v.vehicle_class, v.plate
+                       FROM booking.reservations r JOIN booking.vehicles v ON v.id = r.vehicle_id
+                       WHERE r.id = $1""", row["id"])
+                await enqueue(conn, "booking", "booking.confirmed",
+                              {"reservation_id": str(row["id"]), "vehicle_id": row["vehicle_id"],
+                               "customer_id": row["customer_id"], "gatewayRef": evt.get("gatewayRef"),
+                               "start": full["start_at"].isoformat(), "end": full["end_at"].isoformat(),
+                               "pickup_branch": full["branch"], "return_branch": full["return_branch"],
+                               "vehicle_class": full["vehicle_class"], "plate": full["plate"],
+                               "invoice_id": str(full["invoice_id"]) if full["invoice_id"] else None,
+                               "dropoff_fee_pending": full["dropoff_fee_pending"],
+                               "confirmed_at": datetime.now(timezone.utc).isoformat()},
+                              message_id=f"booking.confirmed:{row['id']}")
+    if row is None:
+        status = await state["pool"].fetchval(
+            "SELECT status FROM booking.reservations WHERE id = $1", uuid.UUID(evt["reservation_id"]))
+        if status == "CANCELLED":
+            # Paid after the hold expired or after a cancel: billing refunds it (D-31).
+            log.warning("payment for a cancelled reservation; billing refunds it",
+                        extra={"reservation_id": evt.get("reservation_id")})
+    else:
+        state["relay"].kick()
 
 
-async def _on_payment_confirmed(message) -> None:
-    async with message.process(requeue=True):
-        evt = json.loads(message.body)
-        log.info("payment confirmed", extra={"reservation_id": evt.get("reservation_id")})
-        async with state["pool"].acquire() as conn:
-            async with conn.transaction():
-                row = await conn.fetchrow(
-                    """UPDATE booking.reservations SET status = 'CONFIRMED'
-                       WHERE id = $1 AND status = 'PENDING_PAYMENT'
-                       RETURNING id, vehicle_id, customer_id""",
-                    uuid.UUID(evt["reservation_id"]),
-                )
-                if row:  # only the first delivery changes state (idempotent consumer)
-                    full = await conn.fetchrow(
-                        """SELECT r.start_at, r.end_at, r.return_branch, r.invoice_id, r.dropoff_fee_pending,
-                                  v.branch, v.vehicle_class, v.plate
-                           FROM booking.reservations r JOIN booking.vehicles v ON v.id = r.vehicle_id
-                           WHERE r.id = $1""", row["id"])
-                    await enqueue(conn, "booking", "booking.confirmed",
-                                  {"reservation_id": str(row["id"]), "vehicle_id": row["vehicle_id"],
-                                   "customer_id": row["customer_id"], "gatewayRef": evt.get("gatewayRef"),
-                                   "start": full["start_at"].isoformat(), "end": full["end_at"].isoformat(),
-                                   "pickup_branch": full["branch"], "return_branch": full["return_branch"],
-                                   "vehicle_class": full["vehicle_class"], "plate": full["plate"],
-                                   "invoice_id": str(full["invoice_id"]) if full["invoice_id"] else None,
-                                   "dropoff_fee_pending": full["dropoff_fee_pending"],
-                                   "confirmed_at": datetime.now(timezone.utc).isoformat()},
-                                  message_id=f"booking.confirmed:{row['id']}")
-        if row is None:
-            status = await state["pool"].fetchval(
-                "SELECT status FROM booking.reservations WHERE id = $1", uuid.UUID(evt["reservation_id"]))
-            if status == "CANCELLED":
-                # Paid after the hold expired or after a cancel: billing refunds it (D-31).
-                log.warning("payment for a cancelled reservation; billing refunds it",
-                            extra={"reservation_id": evt.get("reservation_id")})
-        else:
-            state["relay"].kick()
-
-
-async def on_vehicle_upserted(message) -> None:
+async def on_vehicle_upserted(v: dict, routing_key: str) -> None:
     """fleet.vehicle.upserted -> upsert the read copy (D-26). Idempotent; an older or equal
-    version never overwrites a newer one, so redelivery and reordering are harmless."""
-    tokens = set_context_from_headers(message.headers)
-    try:
-        async with message.process(requeue=True):   # DB down etc. -> requeued
-            try:
-                v = json.loads(message.body)
-                await _upsert_copy(v)
-            except (ValueError, KeyError, TypeError, asyncpg.exceptions.DataError,
-                    asyncpg.exceptions.IntegrityConstraintViolationError):
-                # Malformed: drop (acked) instead of looping; POST fleet /internal/v1/vehicles/resync repairs.
-                log.error("bad fleet.vehicle.upserted message dropped", extra={"message_id": message.message_id})
-    finally:
-        reset_context(tokens)
+    version never overwrites a newer one, so redelivery and reordering are harmless.
+    B6-7a: runs under consume_with_dlq. A malformed message (or a DB error) is retried, then parked in
+    booking.fleet.q.dlq instead of being dropped; POST fleet /internal/v1/vehicles/resync still repairs."""
+    await _upsert_copy(v)
 
 
 async def _upsert_copy(v: dict) -> None:
@@ -295,10 +280,9 @@ async def lifespan(app: FastAPI):
     state["bus"] = bus
     state["relay"] = OutboxRelay(state["pool"], bus, "booking")
     state["relay"].start()
-    q = await bus.declare_queue("booking.payment.q", ["billing.payment.confirmed"])
-    await q.consume(on_payment_confirmed)
-    vq = await bus.declare_queue("booking.fleet.q", ["fleet.vehicle.upserted"])
-    await vq.consume(on_vehicle_upserted)
+    # B6-7a: same queues, same (no) arguments as before; the DLQ is a separate queue fed by republish.
+    await consume_with_dlq(bus, "booking.payment.q", ["billing.payment.confirmed"], on_payment_confirmed)
+    await consume_with_dlq(bus, "booking.fleet.q", ["fleet.vehicle.upserted"], on_vehicle_upserted)
     await consume_with_dlq(bus, "booking.rental.q", ["rental.released", "rental.returned"], on_rental_event)
     sweeper = asyncio.create_task(_hold_sweeper())
     yield
@@ -312,6 +296,9 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="YB Booking", lifespan=lifespan)
+# B6-1b (D-44): X-Internal-Key on every request except /health; added first so the
+# access log (outer) records refusals. key_from_env() runs now: no secret, no start.
+app.add_middleware(InternalKeyMiddleware, key=key_from_env())
 app.add_middleware(TraceLogMiddleware)
 
 
@@ -328,6 +315,14 @@ async def fleet_unavailable(request: Request, exc: FleetUnavailable):
 @app.get("/health")
 async def health():
     return {"status": "ok"}
+
+
+@app.get("/internal/v1/audit")
+async def internal_audit(request: Request, q: AuditQuery = Depends()):
+    """B6-5: this service's audit rows for the audit viewer. Service-internal only: any identity -> 403."""
+    if not identity(request).internal:
+        return problem(403, "Forbidden")
+    return await read_audit(state["pool"], "booking", q)
 
 
 @app.get("/v1/vehicles/availability")
@@ -698,7 +693,7 @@ async def bench_billing_call(n: int = Query(200, ge=1, le=2000)):
     lat = []
     for _ in range(n):
         t0 = time.perf_counter()
-        r = await state["http"].get("/internal/v1/ping")
+        r = await state["http"].get("/internal/v1/ping", headers=outgoing_headers())
         r.raise_for_status()
         lat.append((time.perf_counter() - t0) * 1000)
     lat.sort()

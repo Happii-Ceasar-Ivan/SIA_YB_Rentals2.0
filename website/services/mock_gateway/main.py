@@ -68,6 +68,10 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="mock-gateway", lifespan=lifespan)
+# B6-1b: deliberately NO InternalKeyMiddleware here. This service plays an EXTERNAL payment
+# provider: the browser opens its checkout page, its server-to-server API has its own key
+# (_internal_ok) and /simulate/pay is off unless MOCK_GATEWAY_TEST_DRIVER=1. It never holds
+# the internal service key; its webhooks go to the public gateway (BILLING_WEBHOOK_URL).
 app.add_middleware(TraceLogMiddleware)
 
 

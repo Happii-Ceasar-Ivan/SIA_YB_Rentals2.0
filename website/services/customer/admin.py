@@ -6,6 +6,10 @@
 
 The password is read from stdin (never from argv, so it does not show in the process
 list) and is never printed. The account must enrol TOTP at its first login.
+
+B6 (user decision on review finding M1): this CLI is the ONLY way to create or change an `owner_admin`
+account. The admin API (/api/v1/admin/users) refuses to create one, promote to it, or change, reset, disable
+or enable one (403); owner_admin rows stay visible there, read-only.
 """
 import argparse
 import asyncio

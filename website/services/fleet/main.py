@@ -15,13 +15,16 @@ from datetime import datetime, timezone
 from typing import Literal
 
 import asyncpg
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from rules.pms import pms_status
 from rules.pricing import overdue_ladder
+from shared.internal_guard import InternalKeyMiddleware
+from shared.internal_key import key_from_env
 from shared.authz import BadIdentity, identity
+from shared.audit_read import AuditQuery, read_audit
 from shared.common import create_pool, problem
 from shared.consume import consume_with_dlq
 from shared.events import EventBus
@@ -77,6 +80,9 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="YB Fleet", lifespan=lifespan)
+# B6-1b (D-44): X-Internal-Key on every request except /health; added first so the
+# access log (outer) records refusals. key_from_env() runs now: no secret, no start.
+app.add_middleware(InternalKeyMiddleware, key=key_from_env())
 app.add_middleware(TraceLogMiddleware)
 
 
@@ -92,6 +98,14 @@ def _json(body) -> Response:
 @app.get("/health")
 async def health():
     return {"status": "ok"}
+
+
+@app.get("/internal/v1/audit")
+async def internal_audit(request: Request, q: AuditQuery = Depends()):
+    """B6-5: this service's audit rows for the audit viewer. Service-internal only: any identity -> 403."""
+    if not identity(request).internal:
+        return problem(403, "Forbidden")
+    return await read_audit(state["pool"], "fleet", q)
 
 
 @app.get("/v1/rates")

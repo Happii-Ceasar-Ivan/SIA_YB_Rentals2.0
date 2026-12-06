@@ -92,3 +92,39 @@ def next_code(secret: str) -> str:
 def private_key_bytes() -> bytes:
     v = ENV["JWT_PRIVATE_KEY"]
     return base64.urlsafe_b64decode(v + "=" * (-len(v) % 4))
+
+
+# ---- B6-6 staff user management helpers ----------------------------------------------------
+SETUP_SUBJECT = "Set up your YB Rental staff account"
+
+
+def admin_users_url(user_id: str | None = None, action: str | None = None) -> str:
+    url = f"{GW}/api/v1/admin/users"
+    if user_id:
+        url += f"/{user_id}"
+    return url + (f"/{action}" if action else "")
+
+
+def setup_link_from_mail(email: str, count: int = 1) -> str:
+    """The token of the newest setup mail to `email` once `count` mails arrived (the link has it in #token=)."""
+    import re
+    from b5_helpers import mail_text, wait_mails
+    found = wait_mails(email, SETUP_SUBJECT, count)
+    text = mail_text(found[0]["ID"])      # Mailpit lists the newest first
+    return re.search(r"#token=([A-Za-z0-9_-]+)", text).group(1)
+
+
+def finish_setup(email: str, token: str, password: str = PASSWORD) -> dict:
+    """Use the setup link (set the password), log in, enrol TOTP. Returns the account with its session."""
+    r = httpx.post(f"{GW}/api/v1/auth/password-reset/confirm", json={"token": token, "new_password": password},
+                   timeout=15)
+    assert r.status_code == 204, r.text
+    first = login(email, password)
+    assert first.status_code == 200 and first.json().get("mfa_setup_required"), first.text
+    setup = {"Authorization": f"Bearer {first.json()['setup_token']}"}
+    enrol = httpx.post(f"{GW}/api/v1/auth/mfa/enroll", headers=setup, timeout=15)
+    assert enrol.status_code == 200, enrol.text
+    secret = enrol.json()["secret"]
+    conf = httpx.post(f"{GW}/api/v1/auth/mfa/confirm", headers=setup, json={"totp": pyotp.TOTP(secret).now()},
+                      timeout=15)
+    return {"email": email, "password": password, "secret": secret} | session_from(conf)

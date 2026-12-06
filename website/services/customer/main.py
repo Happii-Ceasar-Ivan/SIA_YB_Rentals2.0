@@ -10,6 +10,7 @@ Refresh rotates the token; presenting an already-used token revokes its whole
 family (the session). Refresh and logout also need the CSRF double-submit token:
 header X-CSRF-Token must equal the `yb_csrf` cookie.
 """
+import asyncio
 import hmac
 import json
 import logging
@@ -22,15 +23,23 @@ from typing import Literal
 
 import asyncpg
 import redis.asyncio as aioredis
-from fastapi import BackgroundTasks, FastAPI, Request
+from fastapi import BackgroundTasks, Depends, FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from redis.exceptions import RedisError
 
 from customer import crypto, mailer, mfa, ratelimit, tokens, uploads
+from customer.user_rules import admin_change_allowed
+from shared.internal_guard import InternalKeyMiddleware
+from shared.internal_key import key_from_env
 from shared.authz import STAFF, BadIdentity, Identity, identity
+from shared.audit_read import AuditQuery, read_audit
 from shared.common import create_pool, problem
+from shared import token_version
+from shared.events import EventBus
 from shared.logging import TraceLogMiddleware, get_trace_id, setup_logging
+from shared.outbox import OutboxRelay, enqueue
 
 setup_logging("customer")
 log = logging.getLogger("customer")
@@ -38,6 +47,7 @@ log = logging.getLogger("customer")
 PRIVACY_NOTICE_VERSION = "2026-12-01"
 CONSENT_PURPOSE = "account_and_rental_processing"
 RESET_TTL = timedelta(minutes=30)
+SETUP_TTL = timedelta(hours=24)      # B6-6 (Q4): a new staff member's link
 REFRESH_COOKIE, CSRF_COOKIE = "yb_refresh", "yb_csrf"
 REFRESH_PATH = "/api/v1/auth"
 SITE_ORIGIN = os.environ["SITE_ORIGIN"].rstrip("/")
@@ -84,6 +94,26 @@ class LicenceIn(BaseModel):
     number: str = Field(pattern=r"^[A-Za-z0-9-]{5,20}$")
     expiry: date
     image_key: str = Field(min_length=1, max_length=200)
+    branch: Literal["QC", "MKT", "NAIA"] | None = None     # B6-9: pickup branch of the booking in progress
+
+
+StaffRole = Literal["branch_staff", "fleet_admin", "owner_admin", "it_admin"]
+BranchCode = Literal["QC", "MKT", "NAIA"]
+
+
+class StaffUserIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    email: EmailStr
+    name: str = Field(min_length=1, max_length=100)
+    role: StaffRole
+    branch: BranchCode | None = None
+
+
+class StaffUserPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    role: StaffRole | None = None
+    branch: BranchCode | None = None
+    disabled: bool | None = None
 
 
 class VerifyIn(BaseModel):
@@ -95,14 +125,27 @@ class VerifyIn(BaseModel):
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     state["pool"] = await create_pool()
-    state["redis"] = aioredis.from_url(os.environ["REDIS_URL"])
+    state["redis"] = aioredis.from_url(os.environ["REDIS_URL"], socket_timeout=2, socket_connect_timeout=2)
     await uploads.init()
+    bus = EventBus()
+    await bus.connect()
+    state["bus"] = bus
+    state["relay"] = OutboxRelay(state["pool"], bus, "customer")      # staff-change alerts (B6)
+    state["relay"].start()
+    republisher = asyncio.create_task(_republisher())
     yield
+    republisher.cancel()
+    await asyncio.gather(republisher, return_exceptions=True)
+    await state["relay"].stop()
+    await bus.close()
     await state["redis"].aclose()
     await state["pool"].close()
 
 
 app = FastAPI(title="YB Customer", lifespan=lifespan)
+# B6-1b (D-44): X-Internal-Key on every request except /health; added first so the
+# access log (outer) records refusals. key_from_env() runs now: no secret, no start.
+app.add_middleware(InternalKeyMiddleware, key=key_from_env())
 app.add_middleware(TraceLogMiddleware)
 
 
@@ -118,9 +161,22 @@ async def bad_identity(request: Request, exc: BadIdentity):
     return problem(401, "Unauthorised")
 
 
+@app.exception_handler(ratelimit.StoreUnavailable)
+async def rate_limit_store_down(request: Request, exc: ratelimit.StoreUnavailable):
+    return problem(503, "Service unavailable")      # fail closed: no limit check, no request (B6)
+
+
 @app.get("/health")
 async def health():
     return {"status": "ok"}
+
+
+@app.get("/internal/v1/audit")
+async def internal_audit(request: Request, q: AuditQuery = Depends()):
+    """B6-5: this service's audit rows for the audit viewer. Service-internal only: any identity -> 403."""
+    if not identity(request).internal:
+        return problem(403, "Forbidden")
+    return await read_audit(state["pool"], "customer", q)
 
 
 # ---- helpers -----------------------------------------------------------------------
@@ -147,11 +203,32 @@ def _need(ident: Identity, *roles: str) -> JSONResponse | None:
     return None
 
 
-async def _audit(conn, actor: str, action: str, entity: str, entity_id: str, details: dict | None = None):
-    await conn.execute(
+async def _audit(conn, actor: str, action: str, entity: str, entity_id: str, details: dict | None = None) -> int:
+    """Append one audit row; returns its id."""
+    return await conn.fetchval(
         """INSERT INTO customer.audit_log (actor, action, entity, entity_id, trace_id, details)
-           VALUES ($1, $2, $3, $4, $5, $6::jsonb)""",
+           VALUES ($1, $2, $3, $4, $5, $6::jsonb) RETURNING id""",
         actor, action, entity, entity_id, get_trace_id(), json.dumps(details or {}))
+
+
+PH_TZ = timezone(timedelta(hours=8))
+
+
+async def _alert_staff_changed(conn, audit_id: int, action: str, actor_id: str, target_id) -> None:
+    """B6: queue the alert for the owner_admins in the SAME transaction as the change and its audit row.
+    Staff data only (target email, name, role, branch; the actor's name): no link, token, hash or customer data.
+    The recipients are chosen by the notification service, never by the request."""
+    t = await conn.fetchrow(
+        "SELECT u.email, u.role, u.branch, p.full_name FROM customer.users u "
+        "LEFT JOIN customer.profiles p ON p.user_id = u.id WHERE u.id = $1", target_id)
+    actor_name = await conn.fetchval("SELECT full_name FROM customer.profiles WHERE user_id = $1",
+                                     uuid.UUID(actor_id))
+    event_id = f"staff-changed:{audit_id}"
+    await enqueue(conn, "customer", "customer.staff.changed", {
+        "event_id": event_id, "action": action, "actor_id": actor_id, "actor_name": actor_name,
+        "target_id": str(target_id), "target_email": t["email"], "target_name": t["full_name"],
+        "target_role": t["role"], "target_branch": t["branch"],
+        "at": datetime.now(PH_TZ).isoformat(timespec="seconds")}, event_id)
 
 
 def _csrf_ok(request: Request) -> bool:
@@ -171,17 +248,96 @@ def _clear_session_cookies(resp: Response) -> None:
     resp.delete_cookie(CSRF_COOKIE, path="/", secure=True, samesite="strict")
 
 
-async def _new_session(conn, user, family_id: uuid.UUID | None = None) -> JSONResponse:
+async def _new_session(conn, user, family_id: uuid.UUID | None = None) -> JSONResponse | None:
+    """Start (or rotate) a session. The refresh token is stored with `user["token_version"]` in ONE statement that
+    also takes a FOR SHARE lock on the user row and requires it to be ACTIVE with that same version (B6 review M2).
+    A reset/disable that bumped the version first makes the INSERT return nothing -> None (caller answers 401);
+    one that comes later waits for this transaction and then revokes the new token too. No read-then-write gap."""
     refresh = tokens.new_refresh_token()
-    await conn.execute(
-        """INSERT INTO customer.refresh_tokens (family_id, user_id, token_hash, expires_at)
-           VALUES ($1, $2, $3, now() + make_interval(secs => $4))""",
-        family_id or uuid.uuid4(), user["id"], crypto.sha256(refresh), float(tokens.REFRESH_TTL_S))
-    body = {"access_token": tokens.access_token(str(user["id"]), user["role"], user["branch"]),
+    stored = await conn.fetchval(
+        """INSERT INTO customer.refresh_tokens (family_id, user_id, token_hash, expires_at, token_version)
+           SELECT $1::uuid, u.id, $3::bytea, now() + make_interval(secs => $4::float8), u.token_version
+             FROM customer.users u
+            WHERE u.id = $2::uuid AND u.status = 'ACTIVE' AND u.token_version = $5::int
+              FOR SHARE OF u
+           RETURNING 1""",
+        family_id or uuid.uuid4(), user["id"], crypto.sha256(refresh), float(tokens.REFRESH_TTL_S),
+        user["token_version"])
+    if stored is None:
+        return None
+    body = {"access_token": tokens.access_token(str(user["id"]), user["role"], user["branch"],
+                                                user["token_version"]),
             "token_type": "Bearer", "expires_in": tokens.ACCESS_TTL_S}
     resp = JSONResponse(body)
     _set_session_cookies(resp, refresh)
     return resp
+
+
+class _SessionRefused(Exception):
+    pass
+
+
+async def _end_sessions(conn, uid) -> tuple[int, str]:
+    """B6-6: end every session of an account, inside the caller's transaction. Bumps token_version (old access
+    tokens), revokes all refresh tokens, voids open reset/setup links. Returns (new version, role); call
+    `_publish_tv` AFTER the commit."""
+    row = await conn.fetchrow(
+        "UPDATE customer.users SET token_version = token_version + 1, updated_at = now() "
+        "WHERE id = $1 RETURNING token_version, role", uid)
+    await conn.execute("UPDATE customer.refresh_tokens SET revoked_at = now() "
+                       "WHERE user_id = $1 AND revoked_at IS NULL", uid)
+    await conn.execute("UPDATE customer.password_resets SET used_at = now() "
+                       "WHERE user_id = $1 AND used_at IS NULL", uid)
+    return row["token_version"], row["role"]
+
+
+async def _publish_tv(uid: str, tv: int, role: str) -> bool:
+    """Tell the gateway the new version of a STAFF account (3 tries, raise-only write). False = not confirmed:
+    the caller answers 503 (the DB change is already committed); a repeat of the call, the start-up pass and the
+    60 s republisher write it again. Customers are never looked up by the gateway, so there is nothing to do."""
+    if role not in STAFF:
+        return True
+    if await token_version.publish_with_retry(state["redis"], uid, tv, (RedisError, OSError)):
+        return True
+    log.error("token version not published for user %s", uid)
+    return False
+
+
+def _cutoff_unconfirmed(repeatable: bool = True) -> JSONResponse:
+    again = ("Repeat the request to confirm it." if repeatable
+             else "It is confirmed automatically within a minute once the session store is back.")
+    return problem(503, "Session cut-off not confirmed",
+                   "The change is saved, but the old sessions of this account could not be cut off yet "
+                   "(session store unavailable); until then an old access token may work for up to 15 minutes. "
+                   + again)
+
+
+REPUBLISH_EVERY_S = 60
+REPUBLISH_WINDOW = "30 minutes"
+
+
+async def _republish_staff_versions(recent_only: bool) -> int:
+    """Write `authz:tv:<id>` again for staff whose version is above 0 (all of them at start-up, else only those
+    changed in the last 30 minutes). Raise-only, so it is always safe. Returns how many were written."""
+    where = f"AND updated_at > now() - interval '{REPUBLISH_WINDOW}'" if recent_only else ""
+    rows = await state["pool"].fetch(
+        f"SELECT id, token_version FROM customer.users WHERE role <> 'customer' AND token_version > 0 {where}")
+    for r in rows:
+        await token_version.publish(state["redis"], str(r["id"]), r["token_version"])
+    return len(rows)
+
+
+async def _republisher() -> None:
+    first = True
+    while True:
+        try:
+            await _republish_staff_versions(recent_only=not first)
+            first = False
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - keep the loop alive; Redis or DB may be briefly down
+            log.error("token version republish failed: %s", type(exc).__name__)
+        await asyncio.sleep(REPUBLISH_EVERY_S)
 
 
 def _bearer(request: Request) -> str | None:
@@ -227,7 +383,7 @@ async def login(body: LoginIn, request: Request):
     pool = state["pool"]
     user = await pool.fetchrow(
         """SELECT id, password_hash, role, branch, status, mfa_enabled, mfa_secret_enc, mfa_key_id,
-                  mfa_last_step FROM customer.users WHERE email = $1""", email)
+                  mfa_last_step, token_version FROM customer.users WHERE email = $1""", email)
     ok = await crypto.verify_password(user["password_hash"] if user else None, body.password)
     if not ok or user["status"] != "ACTIVE":
         await ratelimit.record_login_failure(r, ip, email)
@@ -254,7 +410,12 @@ async def login(body: LoginIn, request: Request):
             return _invalid_login()
 
     async with pool.acquire() as conn:
-        return await _new_session(conn, user)
+        await conn.execute("UPDATE customer.users SET last_login_at = now() WHERE id = $1", user["id"])
+        resp = await _new_session(conn, user)
+    if resp is None:      # the account was reset or disabled while this login ran: no session
+        await ratelimit.record_login_failure(r, ip, email)
+        return _invalid_login()
+    return resp
 
 
 @app.post("/v1/auth/refresh")
@@ -270,7 +431,7 @@ async def refresh(request: Request):
             row = await conn.fetchrow(
                 """UPDATE customer.refresh_tokens SET used_at = now()
                    WHERE token_hash = $1 AND used_at IS NULL AND revoked_at IS NULL AND expires_at > now()
-                   RETURNING family_id, user_id""", h)
+                   RETURNING family_id, user_id, token_version""", h)
             if row is None:
                 old = await conn.fetchrow(
                     "SELECT family_id, user_id, used_at FROM customer.refresh_tokens WHERE token_hash = $1", h)
@@ -285,14 +446,19 @@ async def refresh(request: Request):
                 _clear_session_cookies(resp)
                 return resp
             user = await conn.fetchrow(
-                "SELECT id, role, branch FROM customer.users WHERE id = $1 AND status = 'ACTIVE'", row["user_id"])
-            if user is None:
+                "SELECT id, role, branch, token_version FROM customer.users WHERE id = $1 AND status = 'ACTIVE'",
+                row["user_id"])
+            # B6 review M2: refused when disabled, or when the token was issued under an older token_version
+            # (a reset/role change happened); the family is revoked like a reuse. Generic 401.
+            resp = None
+            if user is not None and user["token_version"] == row["token_version"]:
+                resp = await _new_session(conn, user, row["family_id"])
+            if resp is None:
                 await conn.execute("UPDATE customer.refresh_tokens SET revoked_at = now() "
                                    "WHERE family_id = $1 AND revoked_at IS NULL", row["family_id"])
                 resp = problem(401, "Unauthorised")
                 _clear_session_cookies(resp)
-                return resp
-            return await _new_session(conn, user, row["family_id"])
+            return resp
 
 
 @app.post("/v1/auth/logout", status_code=204)
@@ -346,18 +512,21 @@ async def reset_confirm(body: ResetConfirmIn):
     pw_hash = await crypto.hash_password(body.new_password)
     async with state["pool"].acquire() as conn:
         async with conn.transaction():
+            # B6-6: a DISABLED account cannot use an old link (status joined in).
             uid = await conn.fetchval(
-                """UPDATE customer.password_resets SET used_at = now()
-                   WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now() RETURNING user_id""",
+                """UPDATE customer.password_resets pr SET used_at = now() FROM customer.users u
+                   WHERE pr.token_hash = $1 AND pr.used_at IS NULL AND pr.expires_at > now()
+                     AND u.id = pr.user_id AND u.status = 'ACTIVE' RETURNING pr.user_id""",
                 crypto.sha256(body.token))
             if uid is None:
                 return problem(400, "Invalid or expired link", "Ask for a new reset link")
             await conn.execute("UPDATE customer.users SET password_hash = $2, updated_at = now() WHERE id = $1",
                                uid, pw_hash)
-            # A reset ends every session of the account.
-            await conn.execute("UPDATE customer.refresh_tokens SET revoked_at = now() "
-                               "WHERE user_id = $1 AND revoked_at IS NULL", uid)
+            # A reset ends every session of the account (refresh tokens, open links, staff access tokens).
+            tv, role = await _end_sessions(conn, uid)
             await _audit(conn, str(uid), "password.reset", "user", str(uid))
+    if not await _publish_tv(str(uid), tv, role):
+        return _cutoff_unconfirmed(repeatable=False)     # the link is used up: the republisher confirms it
     return Response(status_code=204)
 
 
@@ -368,7 +537,7 @@ async def _setup_user(request: Request):
     if uid is None:
         return None
     return await state["pool"].fetchrow(
-        """SELECT id, email, role, branch, mfa_enabled, mfa_secret_enc, mfa_key_id, mfa_last_step
+        """SELECT id, email, role, branch, mfa_enabled, mfa_secret_enc, mfa_key_id, mfa_last_step, token_version
            FROM customer.users WHERE id = $1 AND status = 'ACTIVE'""", uuid.UUID(uid))
 
 
@@ -401,14 +570,22 @@ async def mfa_confirm(body: TotpIn, request: Request):
     if step is None:
         return problem(401, "Invalid code")
     async with state["pool"].acquire() as conn:
-        async with conn.transaction():
-            done = await conn.fetchval(
-                """UPDATE customer.users SET mfa_enabled = true, mfa_last_step = $2, updated_at = now()
-                   WHERE id = $1 AND NOT mfa_enabled RETURNING id""", user["id"], step)
-            if done is None:
-                return problem(409, "MFA already enabled")
-            await _audit(conn, str(user["id"]), "mfa.enabled", "user", str(user["id"]))
-            return await _new_session(conn, user)
+        try:
+            async with conn.transaction():
+                done = await conn.fetchval(
+                    """UPDATE customer.users SET mfa_enabled = true, mfa_last_step = $2, updated_at = now()
+                       WHERE id = $1 AND NOT mfa_enabled AND token_version = $3 RETURNING id""",
+                    user["id"], step, user["token_version"])
+                if done is None:
+                    return problem(409, "MFA already enabled")
+                await conn.execute("UPDATE customer.users SET last_login_at = now() WHERE id = $1", user["id"])
+                await _audit(conn, str(user["id"]), "mfa.enabled", "user", str(user["id"]))
+                resp = await _new_session(conn, user)
+                if resp is None:
+                    raise _SessionRefused()     # rolls the enrolment back
+                return resp
+        except _SessionRefused:
+            return problem(401, "Unauthorised")
 
 
 # ---- profile ------------------------------------------------------------------------------
@@ -471,10 +648,10 @@ async def add_licence(body: LicenceIn, request: Request):
             async with conn.transaction():
                 await conn.execute("SELECT set_config('app.customer_id', $1, true)", uid)
                 row = await conn.fetchrow(
-                    """INSERT INTO customer.licences (user_id, number_enc, number_bidx, key_id, expiry, image_key)
-                       VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, status""",
+                    """INSERT INTO customer.licences (user_id, number_enc, number_bidx, key_id, expiry, image_key, branch)
+                       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id, status""",
                     uuid.UUID(uid), crypto.encrypt(crypto.normalise_licence(body.number), f"licences.number:{uid}"),
-                    crypto.blind_index(body.number), crypto.KEY_ID, body.expiry, body.image_key)
+                    crypto.blind_index(body.number), crypto.KEY_ID, body.expiry, body.image_key, body.branch)
         except asyncpg.exceptions.UniqueViolationError:
             return problem(409, "Licence already on file", "This licence number is already pending or verified")
     return {"id": str(row["id"]), "status": row["status"]}
@@ -508,15 +685,68 @@ async def user_contact(user_id: uuid.UUID, request: Request):
 
 @app.get("/internal/v1/staff-contacts")
 async def staff_contacts(request: Request, role: str = "fleet_admin"):
-    """B5 (FR-NOTIF-002): email addresses of the active fleet admins. Only that role can be asked for."""
+    """B5 (FR-NOTIF-002): email addresses of the active fleet admins; B6 adds owner_admin (staff change alerts).
+    Only those two roles can be asked for."""
     if not identity(request).internal:
         return problem(403, "Forbidden")
-    if role != "fleet_admin":
-        return problem(422, "role must be fleet_admin")
+    if role not in ("fleet_admin", "owner_admin"):
+        return problem(422, "role must be fleet_admin or owner_admin")
     rows = await state["pool"].fetch(
-        "SELECT id, email FROM customer.users WHERE role = 'fleet_admin' AND status = 'ACTIVE' "
-        "ORDER BY created_at DESC LIMIT 50")      # a safety cap: a runaway list must not turn one event into thousands of mails
+        "SELECT id, email FROM customer.users WHERE role = $1 AND status = 'ACTIVE' "
+        "ORDER BY created_at DESC LIMIT 50", role)      # a safety cap: a runaway list must not turn one event into thousands of mails
     return {"items": [{"user_id": str(r["id"]), "email": r["email"]} for r in rows]}
+
+
+class RolesIn(BaseModel):
+    ids: list[uuid.UUID] = Field(max_length=200)
+
+
+@app.post("/internal/v1/users/roles")
+async def user_roles(body: RolesIn, request: Request):
+    """B6-5 audit viewer: the CURRENT role of each user id (nothing else). Service-internal only
+    (any identity headers -> 403). Unknown ids are left out."""
+    if not identity(request).internal:
+        return problem(403, "Forbidden")
+    rows = await state["pool"].fetch("SELECT id, role FROM customer.users WHERE id = ANY($1::uuid[])", body.ids)
+    return {"roles": {str(r["id"]): r["role"] for r in rows}}
+
+
+@app.get("/v1/licences")
+async def licence_queue(request: Request, status: Literal["PENDING", "VERIFIED", "REJECTED"] = "PENDING",
+                        branch: BranchCode | None = None, limit: int = Query(50, ge=1, le=100),
+                        offset: int = Query(0, ge=0, le=10000)):
+    """B6-9 verification queue, oldest first. A WORKLOAD filter, not an authorisation boundary: any desk can still
+    open and verify any licence by id (B1 decision), because the desk at the pickup branch verifies whoever arrives.
+    branch_staff see their own branch plus the shared queue (branch NULL) and may not ask for another branch;
+    fleet_admin / owner_admin see everything or one branch. Never returns the full number, image or user id."""
+    ident = identity(request)
+    if (denied := _need(ident, "branch_staff", "fleet_admin", "owner_admin")) is not None:
+        return denied
+    args: list = [status]
+    if ident.role == "branch_staff":
+        if branch is not None and branch != ident.branch:
+            return problem(403, "Forbidden")
+        args.append(ident.branch)                 # from the identity, never from the parameter
+        scope = "AND (l.branch = $2 OR l.branch IS NULL)"
+    elif branch is not None:
+        args.append(branch)
+        scope = "AND l.branch = $2"
+    else:
+        scope = ""
+    async with state["pool"].acquire() as conn:
+        rows = await conn.fetch(
+            f"""SELECT l.id, l.user_id, l.number_enc, l.key_id, l.expiry, l.status, l.branch, l.created_at, p.full_name
+                FROM customer.licences l LEFT JOIN customer.profiles p ON p.user_id = l.user_id
+                WHERE l.status = $1 {scope} ORDER BY l.created_at ASC, l.id ASC
+                LIMIT ${len(args) + 1} OFFSET ${len(args) + 2}""", *args, limit, offset)
+        total = await conn.fetchval(f"SELECT count(*) FROM customer.licences l WHERE l.status = $1 {scope}", *args)
+    items = []
+    for r in rows:
+        number = crypto.decrypt(r["number_enc"], f"licences.number:{r['user_id']}", r["key_id"])
+        items.append({"id": str(r["id"]), "customer_name": r["full_name"], "submitted_at": r["created_at"].isoformat(),
+                      "expiry": r["expiry"].isoformat(), "status": r["status"], "branch": r["branch"],
+                      "number_masked": "****" + number[-4:]})
+    return {"items": items, "total": int(total), "limit": limit, "offset": offset}
 
 
 @app.get("/v1/licences/{licence_id}")
@@ -568,3 +798,255 @@ async def verify_licence(licence_id: uuid.UUID, body: VerifyIn, request: Request
             await _audit(conn, ident.user_id, f"licence.{body.decision.lower()}", "licence", str(licence_id),
                          {"decision": body.decision, "reason": reason, "branch": ident.branch})
     return {"id": str(row["id"]), "status": row["status"]}
+
+
+# ---- staff user management (B6-6, FR-ADM-001): it_admin only, staff accounts only ---------------------
+# Every target query has `role <> 'customer'`: a customer id answers 404 like an unknown id. Updates are built
+# from fixed columns; the request models forbid unknown fields (no email/status/mfa/token_version mass assignment).
+USER_COLS = """u.id, u.email, u.role, u.branch, u.status, u.mfa_enabled, u.created_at, u.last_login_at,
+               p.full_name"""
+USER_FROM = "FROM customer.users u LEFT JOIN customer.profiles p ON p.user_id = u.id"
+
+
+def _user_item(r) -> dict:
+    return {"id": str(r["id"]), "email": r["email"], "name": r["full_name"], "role": r["role"],
+            "branch": r["branch"], "disabled": r["status"] == "DISABLED", "mfa_enabled": r["mfa_enabled"],
+            "created_at": r["created_at"].isoformat(),
+            "last_login_at": r["last_login_at"].isoformat() if r["last_login_at"] else None}
+
+
+def _not_found() -> JSONResponse:
+    return problem(404, "User not found")
+
+
+async def _admin_gate(request: Request, limited: bool = True):
+    """(identity, None) for an it_admin within the hourly limit; (None, problem) otherwise."""
+    ident = identity(request)
+    if (denied := _need(ident, "it_admin")) is not None:
+        return None, denied
+    if limited and not await ratelimit.allow_admin(state["redis"], ident.user_id):
+        return None, _rate_limited()
+    return ident, None
+
+
+async def _random_password_hash() -> str:
+    """A hash of a random, discarded password: the account cannot log in until the setup link is used, and
+    verification takes the same time as for a real account (never a sentinel value)."""
+    return await crypto.hash_password(secrets.token_urlsafe(32))
+
+
+async def _issue_setup_link(conn, uid) -> str:
+    """Void the open links of the account and make a new one (24 h, single use, stored as SHA-256 only).
+    The token sits in the URL fragment so it never reaches a server log."""
+    await conn.execute("UPDATE customer.password_resets SET used_at = now() WHERE user_id = $1 AND used_at IS NULL", uid)
+    token = secrets.token_urlsafe(32)
+    await conn.execute(
+        """INSERT INTO customer.password_resets (token_hash, user_id, expires_at)
+           VALUES ($1, $2, now() + make_interval(secs => $3))""",
+        crypto.sha256(token), uid, SETUP_TTL.total_seconds())
+    return f"{SITE_ORIGIN}/reset-password#token={token}"
+
+
+async def _send_setup(email: str, link: str) -> None:
+    try:
+        await mailer.send(email, "Set up your YB Rental staff account",
+                          f"Use this link within 24 hours to choose your password:\n\n{link}\n\n"
+                          "The link works once. After that you will be asked to set up your authenticator app.")
+    except Exception as exc:  # noqa: BLE001 - never let mail errors leak to the client
+        log.error("setup mail failed: %s", type(exc).__name__)
+
+
+def _owner_admin_forbidden() -> JSONResponse:
+    """User decision (B6 review M1): the API never creates, promotes to, or changes an owner_admin account;
+    those are managed only with `python -m customer.admin`. Plain text, no hint about which rule fired."""
+    return problem(403, "Forbidden", "owner_admin accounts are managed outside the API")
+
+
+@app.get("/v1/admin/users")
+async def admin_users_list(request: Request, q: str | None = Query(None, max_length=100),
+                           role: StaffRole | None = None, branch: BranchCode | None = None,
+                           disabled: bool | None = None, limit: int = Query(50, ge=1, le=100),
+                           offset: int = Query(0, ge=0, le=10000)):
+    ident, denied = await _admin_gate(request, limited=False)
+    if denied is not None:
+        return denied
+    where, args = ["u.role <> 'customer'"], []
+
+    def add(fragment: str, value) -> None:
+        args.append(value)
+        where.append(fragment.format(n=len(args)))
+
+    if q:
+        esc = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        add("(u.email ILIKE ${n} OR p.full_name ILIKE ${n})", f"%{esc}%")
+    if role:
+        add("u.role = ${n}", role)
+    if branch:
+        add("u.branch = ${n}", branch)
+    if disabled is not None:
+        add("u.status = ${n}", "DISABLED" if disabled else "ACTIVE")
+    clause = " AND ".join(where)
+    async with state["pool"].acquire() as conn:
+        rows = await conn.fetch(
+            f"SELECT {USER_COLS} {USER_FROM} WHERE {clause} ORDER BY u.created_at DESC, u.id "
+            f"LIMIT ${len(args) + 1} OFFSET ${len(args) + 2}", *args, limit, offset)
+        total = await conn.fetchval(f"SELECT count(*) {USER_FROM} WHERE {clause}", *args)
+    return {"items": [_user_item(r) for r in rows], "total": int(total)}
+
+
+@app.post("/v1/admin/users", status_code=201)
+async def admin_users_create(body: StaffUserIn, request: Request, background: BackgroundTasks):
+    ident, denied = await _admin_gate(request)
+    if denied is not None:
+        return denied
+    if body.role == "owner_admin":
+        return _owner_admin_forbidden()
+    if (body.role == "branch_staff") != (body.branch is not None):
+        msg = "required for branch_staff" if body.role == "branch_staff" else "only for branch_staff"
+        return problem(422, "Invalid request", "One or more fields are invalid",
+                       errors=[{"field": "branch", "msg": msg}])
+    email = body.email.strip().lower()
+    pw_hash = await _random_password_hash()
+    async with state["pool"].acquire() as conn:
+        async with conn.transaction():
+            uid = await conn.fetchval(
+                """INSERT INTO customer.users (email, password_hash, role, branch, created_by)
+                   VALUES ($1, $2, $3, $4, $5) ON CONFLICT (email) DO NOTHING RETURNING id""",
+                email, pw_hash, body.role, body.branch, uuid.UUID(ident.user_id))
+            if uid is None:
+                return problem(409, "Email already registered")      # says nothing about the other account
+            await conn.execute(
+                "INSERT INTO customer.profiles (user_id, full_name, mobile_enc, key_id) VALUES ($1, $2, NULL, $3)",
+                uid, body.name, crypto.KEY_ID)
+            aid = await _audit(conn, ident.user_id, "user.create", "user", str(uid),
+                               {"role": body.role, "branch": body.branch})
+            await _alert_staff_changed(conn, aid, "user.create", ident.user_id, uid)
+            link = await _issue_setup_link(conn, uid)
+    state["relay"].kick()
+    background.add_task(_send_setup, email, link)
+    return JSONResponse({"id": str(uid), "email": email, "name": body.name, "role": body.role,
+                         "branch": body.branch, "disabled": False, "mfa_enabled": False,
+                         "setup_link_sent": True}, status_code=201)
+
+
+@app.patch("/v1/admin/users/{user_id}")
+async def admin_users_update(user_id: uuid.UUID, body: StaffUserPatch, request: Request):
+    ident, denied = await _admin_gate(request)
+    if denied is not None:
+        return denied
+    if body.role == "owner_admin":
+        return _owner_admin_forbidden()
+    if body.role is None and body.branch is None and body.disabled is None:
+        return problem(422, "Invalid request", "One or more fields are invalid",
+                       errors=[{"field": "body", "msg": "give at least one of role, branch, disabled"}])
+
+    def bad_branch(msg: str) -> JSONResponse:
+        return problem(422, "Invalid request", "One or more fields are invalid",
+                       errors=[{"field": "branch", "msg": msg}])
+
+    async with state["pool"].acquire() as conn:
+        async with conn.transaction():
+            # Lock every active it_admin first (serialises two admins disabling each other), then the target.
+            admins = await conn.fetch(
+                "SELECT id FROM customer.users WHERE role = 'it_admin' AND status = 'ACTIVE' ORDER BY id FOR UPDATE")
+            t = await conn.fetchrow(
+                "SELECT id, role, branch, status, token_version FROM customer.users "
+                "WHERE id = $1 AND role <> 'customer' FOR UPDATE",
+                user_id)
+            if t is None:
+                return _not_found()
+            if t["role"] == "owner_admin":
+                return _owner_admin_forbidden()
+            new_role = body.role or t["role"]
+            new_status = t["status"] if body.disabled is None else ("DISABLED" if body.disabled else "ACTIVE")
+            if new_role == "branch_staff":
+                new_branch = body.branch if body.branch is not None else (
+                    t["branch"] if t["role"] == "branch_staff" else None)
+                if new_branch is None:
+                    return bad_branch("required for branch_staff")
+            else:
+                if body.branch is not None:
+                    return bad_branch("only for branch_staff")
+                new_branch = None
+            before = {"role": t["role"], "branch": t["branch"], "disabled": t["status"] == "DISABLED"}
+            after = {"role": new_role, "branch": new_branch, "disabled": new_status == "DISABLED"}
+            if before != after:
+                others = sum(1 for a in admins if a["id"] != t["id"])
+                refused = admin_change_allowed(ident.user_id, {"id": str(t["id"]), "role": t["role"],
+                                                               "status": t["status"]}, new_role, new_status, others)
+                if refused is not None:
+                    return problem(409, refused)
+                try:
+                    await conn.execute(
+                        "UPDATE customer.users SET role = $2, branch = $3, status = $4, updated_at = now() WHERE id = $1",
+                        t["id"], new_role, new_branch, new_status)
+                except asyncpg.exceptions.CheckViolationError:
+                    return problem(422, "Invalid request", "One or more fields are invalid")
+                action = ("user.disable" if after["disabled"] and not before["disabled"]
+                          else "user.enable" if before["disabled"] and not after["disabled"] else "user.update")
+                aid = await _audit(conn, ident.user_id, action, "user", str(t["id"]),
+                                   {"before": before, "after": after})
+                await _alert_staff_changed(conn, aid, action, ident.user_id, t["id"])
+                ends = (after["role"] != before["role"] or after["branch"] != before["branch"]
+                        or (after["disabled"] and not before["disabled"]))
+                if ends:
+                    tv, role = await _end_sessions(conn, t["id"])
+            row = await conn.fetchrow(f"SELECT {USER_COLS} {USER_FROM} WHERE u.id = $1", t["id"])
+    state["relay"].kick()
+    confirmed = True
+    if before != after:
+        if ends:
+            confirmed = await _publish_tv(str(t["id"]), tv, role)
+    elif t["token_version"] > 0:
+        # no-op repeat: write the current version again, so a call answered 503 can simply be repeated
+        confirmed = await _publish_tv(str(t["id"]), t["token_version"], t["role"])
+    if not confirmed:
+        return _cutoff_unconfirmed()
+    return _user_item(row)
+
+
+async def _reset_user(user_id: uuid.UUID, request: Request, background: BackgroundTasks, action: str,
+                      clear_totp: bool):
+    ident, denied = await _admin_gate(request)
+    if denied is not None:
+        return denied
+    async with state["pool"].acquire() as conn:
+        async with conn.transaction():
+            t = await conn.fetchrow(
+                "SELECT id, email, status, role FROM customer.users WHERE id = $1 AND role <> 'customer' FOR UPDATE",
+                user_id)
+            if t is None:
+                return _not_found()
+            if t["role"] == "owner_admin":
+                return _owner_admin_forbidden()
+            if str(t["id"]) == ident.user_id:
+                return problem(409, "You cannot reset your own account here", "Use the normal password reset")
+            if t["status"] != "ACTIVE":
+                return problem(409, "Enable the account first")
+            # The password is replaced by a random one in both cases (a TOTP reset must not let a stolen
+            # password enrol a new authenticator); the setup link sets the real one.
+            await conn.execute("UPDATE customer.users SET password_hash = $2, updated_at = now() WHERE id = $1",
+                               t["id"], await _random_password_hash())
+            if clear_totp:
+                await conn.execute(
+                    "UPDATE customer.users SET mfa_enabled = false, mfa_secret_enc = NULL, mfa_key_id = NULL "
+                    "WHERE id = $1", t["id"])
+            tv, role = await _end_sessions(conn, t["id"])
+            link = await _issue_setup_link(conn, t["id"])
+            aid = await _audit(conn, ident.user_id, action, "user", str(t["id"]))
+            await _alert_staff_changed(conn, aid, action, ident.user_id, t["id"])
+    state["relay"].kick()
+    background.add_task(_send_setup, t["email"], link)      # the mail goes out even when the cut-off is unconfirmed
+    if not await _publish_tv(str(t["id"]), tv, role):
+        return _cutoff_unconfirmed()
+    return JSONResponse({"setup_link_sent": True}, status_code=202)
+
+
+@app.post("/v1/admin/users/{user_id}/reset-password")
+async def admin_users_reset_password(user_id: uuid.UUID, request: Request, background: BackgroundTasks):
+    return await _reset_user(user_id, request, background, "user.reset_password", clear_totp=False)
+
+
+@app.post("/v1/admin/users/{user_id}/reset-totp")
+async def admin_users_reset_totp(user_id: uuid.UUID, request: Request, background: BackgroundTasks):
+    return await _reset_user(user_id, request, background, "user.reset_totp", clear_totp=True)

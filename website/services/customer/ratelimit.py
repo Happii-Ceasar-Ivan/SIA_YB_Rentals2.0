@@ -2,8 +2,8 @@
 
 Fixed windows: 60 s for login failures, 1 h for sign-up and reset. Keys start with
 `rl:`; the account key holds a hash of the email, never the email itself.
-Availability policy: FAIL OPEN. If Redis is unreachable, login_blocked returns False and
-the other calls log a warning and carry on (the tech lead may revisit this).
+Availability policy: FAIL CLOSED (B6). If Redis is unreachable every call raises
+StoreUnavailable and main.py answers 503; the request is never let through unchecked.
 
 Do not change function names, signatures or limit constants: main.py calls them.
 """
@@ -14,6 +14,10 @@ import redis.asyncio as aioredis
 from redis.exceptions import RedisError
 
 log = logging.getLogger("ratelimit")
+
+class StoreUnavailable(Exception):
+    """The rate-limit store (Redis) cannot be reached: the caller answers 503."""
+
 
 LOGIN_FAILS_PER_ACCOUNT = 5     # per 60 s: the 6th attempt for that account gets 429
 LOGIN_FAILS_PER_IP = 30         # per 60 s
@@ -48,8 +52,8 @@ async def login_blocked(r: aioredis.Redis, ip: str, email: str) -> bool:
     try:
         acct, by_ip = await r.mget(_acct_key(email), _ip_key("login", ip))
     except (RedisError, OSError) as exc:
-        log.warning("rate limit store unavailable (login_blocked): %s", type(exc).__name__)
-        return False
+        log.error("rate limit store unavailable (login_blocked): %s", type(exc).__name__)
+        raise StoreUnavailable() from None
     return int(acct or 0) >= LOGIN_FAILS_PER_ACCOUNT or int(by_ip or 0) >= LOGIN_FAILS_PER_IP
 
 
@@ -59,15 +63,16 @@ async def record_login_failure(r: aioredis.Redis, ip: str, email: str) -> None:
         await _hit(r, _acct_key(email), LOGIN_WINDOW_S)
         await _hit(r, _ip_key("login", ip), LOGIN_WINDOW_S)
     except (RedisError, OSError) as exc:
-        log.warning("rate limit store unavailable (record_login_failure): %s", type(exc).__name__)
+        log.error("rate limit store unavailable (record_login_failure): %s", type(exc).__name__)
+        raise StoreUnavailable() from None
 
 
 async def _allow(r: aioredis.Redis, kind: str, ip: str, limit: int) -> bool:
     try:
         return await _hit(r, _ip_key(kind, ip), HOUR_S) <= limit
     except (RedisError, OSError) as exc:
-        log.warning("rate limit store unavailable (%s): %s", kind, type(exc).__name__)
-        return True
+        log.error("rate limit store unavailable (%s): %s", kind, type(exc).__name__)
+        raise StoreUnavailable() from None
 
 
 async def allow_signup(r: aioredis.Redis, ip: str) -> bool:
@@ -78,3 +83,11 @@ async def allow_signup(r: aioredis.Redis, ip: str) -> bool:
 async def allow_reset(r: aioredis.Redis, ip: str) -> bool:
     """Count one password-reset request for the IP; False once the hourly limit is passed."""
     return await _allow(r, "reset", ip, RESETS_PER_IP)
+
+
+ADMIN_CALLS_PER_ACTOR = 60      # per hour: user create / update / reset calls of one it_admin (B6-6)
+
+
+async def allow_admin(r: aioredis.Redis, actor_id: str) -> bool:
+    """Count one admin user-management call for this actor; False once the hourly limit is passed."""
+    return await _allow(r, "admin", actor_id, ADMIN_CALLS_PER_ACTOR)
