@@ -40,7 +40,9 @@ export const FAQ_GROUPS: FaqGroup[] = [
         q: "Can I return the car to a different branch?",
         a: (
           <p>
-            Yes. Returning to a different branch adds a drop-off fee. See{" "}
+            Yes. Returning to a different branch adds a drop-off fee. The amount
+            depends on the two branches and is shown in your quote before you
+            pay; some amounts are still to be set. See{" "}
             <Link href="/rates#drop-off">drop-off at another branch</Link>.
           </p>
         ),

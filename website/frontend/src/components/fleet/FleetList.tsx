@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { gsap, ScrollTrigger, useMotion } from "@/components/motion/motion";
+import { CLASS_NAME } from "@/components/home/classes";
 import { Car } from "@/components/site/Car";
 import { LitNumeral } from "@/components/site/LitNumeral";
 import { LoadProblem } from "@/components/site/LoadProblem";
@@ -65,17 +66,12 @@ function Foot({ effective }: { effective?: string }) {
 
 function ClassBlock({ item, lit }: { item: ClassRate; lit: boolean }) {
   const { vehicle_class: vc } = item;
-  const label = {
-    ECONOMY_SEDAN: "Economy Sedan",
-    FAMILY_SUV: "Family SUV",
-    PREMIUM_VAN: "Premium Van",
-  }[vc];
   return (
     <article className="fleet-class" aria-labelledby={`fleet-${vc}`}>
       <div className="fleet-class-info">
         <Car vehicleClass={vc} tone="light" />
         <div>
-          <h2 id={`fleet-${vc}`}>{label}</h2>
+          <h2 id={`fleet-${vc}`}>{CLASS_NAME[vc]}</h2>
           <p className="fleet-model">{item.model}</p>
         </div>
         <dl className="fleet-facts">
@@ -198,6 +194,9 @@ export function FleetList() {
         ))
       ) : (
         <>
+          <p role="status" className="fleet-sr">
+            Loading rates
+          </p>
           <Placeholder />
           <Placeholder />
           <Placeholder />

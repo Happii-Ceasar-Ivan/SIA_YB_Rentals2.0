@@ -2,6 +2,7 @@
 // contacts are made up, emails use the reserved example.test domain.
 import type {
   Branch,
+  BranchCode,
   Me,
   RateCard,
   Role,
@@ -16,10 +17,9 @@ export const MOCK_TOTP = "000000";
 /** MOCK ONLY. The password-reset token the mock accepts. */
 export const MOCK_RESET_TOKEN = "mock-reset-token";
 
-// A-02: the seed branches. `name` is the branch key the API uses.
+// A-02: the seed branches. `code` is the branch key everywhere (D-24); there is no id.
 export const BRANCHES: Branch[] = [
   {
-    id: "br-qc",
     code: "QC",
     name: "Quezon City",
     // Real campus location (user, 2026-12-05): PUP Quezon City, inside the SIKHAY
@@ -33,7 +33,6 @@ export const BRANCHES: Branch[] = [
     lng: 121.082,
   },
   {
-    id: "br-mkt",
     code: "MKT",
     name: "Makati",
     address: "G/F Example Tower, Ayala Avenue",
@@ -44,7 +43,6 @@ export const BRANCHES: Branch[] = [
     lng: 121.0237,
   },
   {
-    id: "br-naia",
     code: "NAIA",
     name: "NAIA Terminal 3",
     address: "Arrivals Level, Terminal 3, NAIA Road",
@@ -76,7 +74,7 @@ export const PENALTY_PER_HOUR: Record<VehicleClass, number> = {
   PREMIUM_VAN: 450,
 };
 
-/** A-41 rate card as the server would publish it (mock). Ladder totals are server data. */
+/** GET /rates as the server publishes it (mock). Ladder totals are server data. */
 export function makeRateCard(): RateCard {
   const cls = (
     vehicle_class: VehicleClass,
@@ -106,12 +104,17 @@ export function makeRateCard(): RateCard {
       cls("FAMILY_SUV", "Toyota Innova or similar", 7, ["AUTOMATIC"]),
       cls("PREMIUM_VAN", "Nissan Urvan NV350 or similar", 15, ["AUTOMATIC"]),
     ],
-    dropoff_fee: null, // BR8 amount not set by the team yet (SRS FR-ADM-003)
+    // BR8 matrix (D-23): one entry per pair, amounts not set by the team yet (FR-ADM-003).
+    dropoff_fees: [
+      { from: "QC", to: "MKT", fee: null },
+      { from: "QC", to: "NAIA", fee: null },
+      { from: "MKT", to: "NAIA", fee: null },
+    ],
   };
 }
 
-/** Fixed fee when the car is returned to a different branch. */
-export const DROPOFF_FEE = 500;
+/** PMS limit used by the mock (kilometres between services). Server data in real life. */
+export const PMS_INTERVAL_KM = 5000;
 
 const CLASS_BY_ID: VehicleClass[] = [
   ...Array<VehicleClass>(5).fill("ECONOMY_SEDAN"),
@@ -119,41 +122,25 @@ const CLASS_BY_ID: VehicleClass[] = [
   ...Array<VehicleClass>(3).fill("PREMIUM_VAN"),
 ];
 
-/** 12 vehicles YB-0001..YB-0012. Branch cycles Quezon City, Makati, NAIA Terminal 3 by id. */
+/** 12 vehicles YB-0001..YB-0012. Branch cycles QC, MKT, NAIA by id. */
 export function makeVehicles(): Vehicle[] {
   return CLASS_BY_ID.map((vehicle_class, i) => {
     const id = i + 1;
+    const odometer_km = 8000 + id * 1750;
+    let since_pms_km = 1500 + id * 120;
+    if (id === 9) since_pms_km = 4600; // WARNING
+    if (id === 11) since_pms_km = 5200; // DUE: excluded from availability
     const v: Vehicle = {
       id,
       plate: `YB-${String(id).padStart(4, "0")}`,
       vehicle_class,
-      branch: BRANCHES[i % 3].name,
-      daily_rate: DAILY_RATE[vehicle_class],
-      seats:
-        vehicle_class === "PREMIUM_VAN"
-          ? 15
-          : vehicle_class === "FAMILY_SUV"
-            ? 7
-            : 5,
-      transmission:
-        vehicle_class === "ECONOMY_SEDAN" && id % 2 === 0
-          ? "MANUAL"
-          : "AUTOMATIC",
-      status: "AVAILABLE",
-      odometer_km: 8000 + id * 1750,
-      photos: [],
-      pms_status: "OK",
-      km_since_pms: 1500 + id * 120,
+      branch: BRANCHES[i % 3].code,
+      status: id === 12 ? "MAINTENANCE" : "AVAILABLE", // 12 is excluded from availability
+      odometer_km,
+      odometer_at_last_pms: odometer_km - since_pms_km,
+      since_pms_km,
+      pms_status: id === 9 ? "WARNING" : id === 11 ? "DUE" : "OK",
     };
-    if (id === 9) {
-      v.pms_status = "WARNING";
-      v.km_since_pms = 4600;
-    }
-    if (id === 11) {
-      v.pms_status = "DUE"; // excluded from availability
-      v.km_since_pms = 5200;
-    }
-    if (id === 12) v.status = "MAINTENANCE"; // excluded from availability
     return v;
   });
 }
@@ -165,7 +152,8 @@ export interface MockUser {
   mobile: string;
   address: string | null;
   roles: Role[];
-  branch_id: string | null;
+  /** Branch code for staff; null for everyone else. */
+  branch: BranchCode | null;
   mfa_enabled: boolean;
   password: string;
   licence: Me["licence"];
@@ -190,7 +178,7 @@ const user = (
   mobile: "+63 917 555 0100",
   address: null,
   roles,
-  branch_id: null,
+  branch: null,
   mfa_enabled: !roles.includes("customer"),
   password: MOCK_PASSWORD,
   licence: null,
@@ -220,9 +208,7 @@ export function makeUsers(): MockUser[] {
       "carla.santos@example.test",
       "Carla Santos",
       ["branch_staff"],
-      {
-        branch_id: "br-mkt",
-      },
+      { branch: "MKT" },
     ),
     // Staff whose authenticator is not set up yet: login answers MfaSetupRequired.
     user(
@@ -230,7 +216,7 @@ export function makeUsers(): MockUser[] {
       "gina.lopez@example.test",
       "Gina Lopez",
       ["branch_staff"],
-      { branch_id: "br-qc", mfa_enabled: false },
+      { branch: "QC", mfa_enabled: false },
     ),
     user("u-fleet-1", "dante.lim@example.test", "Dante Lim", ["fleet_admin"]),
     user("u-owner-1", "elena.tan@example.test", "Elena Tan", ["owner_admin"]),

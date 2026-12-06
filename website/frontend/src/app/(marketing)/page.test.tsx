@@ -1,5 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
+import { pickDateTime } from "@/test/pick-datetime";
 import Home from "./page";
 
 describe("Home page", () => {
@@ -50,23 +52,27 @@ describe("Home page", () => {
     expect(screen.getByRole("option", { name: "Same branch" })).toHaveValue("");
   });
 
-  it("blocks submit and explains when return is not after pick-up", async () => {
+  it("blocks submit and asks for dates when none are chosen", async () => {
     render(<Home />);
     await screen.findAllByRole("option", { name: "PUPQC Campus Hub" });
     fireEvent.change(screen.getByLabelText("Pick-up branch"), {
-      target: { value: "Makati" },
-    });
-    fireEvent.change(screen.getByLabelText("Pick-up date and time"), {
-      target: { value: "2027-01-18T09:00" },
-    });
-    fireEvent.change(screen.getByLabelText("Return date and time"), {
-      target: { value: "2027-01-15T09:00" },
+      target: { value: "MKT" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Find a car" }));
     await waitFor(() =>
       expect(screen.getByRole("alert")).toHaveTextContent(
-        "Return time must be after the pick-up time.",
+        "Choose your pick-up and return dates and times.",
       ),
+    );
+  });
+
+  it("moving pick-up past return moves return to the next day, same time", async () => {
+    const user = userEvent.setup();
+    render(<Home />);
+    await pickDateTime(user, "Return date and time", "2027-01-15T09:00");
+    await pickDateTime(user, "Pick-up date and time", "2027-01-18T09:00");
+    expect(screen.getByLabelText("Return date and time")).toHaveTextContent(
+      "Tue 19 Jan 2027, 9:00 AM",
     );
   });
 });

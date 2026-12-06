@@ -27,9 +27,9 @@ export function RoadSide({
       <ul className="hm-plates" aria-label="Branches">
         {branches.status === "ready"
           ? branches.data.map((b) => (
-              <li key={b.id}>
+              <li key={b.code}>
                 <Link href={`/branches#branch-${b.code}`} className="hm-plate">
-                  <span className="hm-plate-name">{branchLabel(b.name)}</span>
+                  <span className="hm-plate-name">{branchLabel(b.code)}</span>
                   <span className="hm-plate-district">{b.district}</span>
                   <span className="hm-plate-go">See this branch&nbsp;→</span>
                 </Link>

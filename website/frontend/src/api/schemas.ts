@@ -1,33 +1,52 @@
 import { z } from "zod";
 import {
+  BRANCH_CODES,
+  FUEL_LEVELS,
+  INVOICE_STATUSES,
   LICENCE_STATUSES,
-  MAINTENANCE_KINDS,
+  PHOTO_ANGLES,
   PMS_STATUSES,
+  RENTAL_STATUSES,
   RESERVATION_STATUSES,
   ROLES,
+  DLQ_QUEUES,
   VEHICLE_CLASSES,
   VEHICLE_STATUSES,
 } from "./types";
 
-// Zod schemas for every response body. Types are inferred from these.
-// Money fields are plain numbers as sent by the server.
+// Zod schemas for every response body, written from website/contract/openapi.v1.json
+// (1.0.0-b5). Types are inferred from these. Money fields are plain numbers as sent by
+// the server. Where the spec gives a schema no `required` list, its fields are optional
+// here too (logged in api-assumptions.md, A-44).
 
 const money = z.number();
 const iso = z.string(); // ISO 8601 with offset (A-23)
+const branchCode = z.enum(BRANCH_CODES);
+const vehicleClass = z.enum(VEHICLE_CLASSES);
+const fuel = z.enum(FUEL_LEVELS);
 
 export const ProblemSchema = z.looseObject({
   type: z.string(),
   title: z.string(),
   status: z.number(),
-  detail: z.string(),
+  detail: z.string().optional(),
   instance: z.string().optional(),
-  errors: z.array(z.object({ field: z.string(), msg: z.string() })).optional(),
+  // `{field, msg}` (validation) or `{code, ...extra}` (release/return rules).
+  errors: z
+    .array(
+      z.looseObject({
+        field: z.string().optional(),
+        msg: z.string().optional(),
+        code: z.string().optional(),
+      }),
+    )
+    .optional(),
   mfa_required: z.boolean().optional(),
 });
 
+// GET /branches: the code is the key (D-24); there is no id.
 export const BranchSchema = z.object({
-  id: z.string(),
-  code: z.string(),
+  code: branchCode,
   name: z.string(),
   address: z.string(),
   district: z.string(),
@@ -39,14 +58,14 @@ export const BranchSchema = z.object({
 });
 export type Branch = z.infer<typeof BranchSchema>;
 
-// A-41 (DRAFT, mock only): the public rate card. Every number is the server's,
-// including the ladder's running totals; the browser only formats them.
+// GET /rates. Every number is the server's, including the ladder's running totals;
+// the browser only formats them.
 export const RateCardSchema = z.object({
   effective_from: z.string(), // YYYY-MM-DD
   currency: z.literal("PHP"),
   classes: z.array(
     z.object({
-      vehicle_class: z.enum(VEHICLE_CLASSES),
+      vehicle_class: vehicleClass,
       model: z.string(),
       seats: z.number(),
       transmissions: z.array(z.enum(["AUTOMATIC", "MANUAL"])),
@@ -55,29 +74,30 @@ export const RateCardSchema = z.object({
       overdue_ladder: z.array(z.object({ hours: z.number(), total: money })),
     }),
   ),
-  // BR8 fee for returning to another branch; null while the team has not set it.
-  dropoff_fee: money.nullable(),
+  // BR8 matrix (D-23): symmetric, one entry per pair, same branch not listed (fee 0).
+  // fee null = the team has not set the amount yet.
+  dropoff_fees: z.array(
+    z.object({ from: branchCode, to: branchCode, fee: money.nullable() }),
+  ),
 });
 export type RateCard = z.infer<typeof RateCardSchema>;
 
-// A-07 (+ optional A-12 fields)
 export const VehicleSchema = z.object({
   id: z.number(),
   plate: z.string(),
-  vehicle_class: z.enum(VEHICLE_CLASSES),
-  branch: z.string(),
-  daily_rate: money,
-  seats: z.number(),
-  transmission: z.enum(["AUTOMATIC", "MANUAL"]),
+  vehicle_class: vehicleClass,
+  branch: branchCode,
   status: z.enum(VEHICLE_STATUSES),
   odometer_km: z.number(),
-  photos: z.array(z.string()),
+  odometer_at_last_pms: z.number().optional(),
+  since_pms_km: z.number().optional(),
   pms_status: z.enum(PMS_STATUSES).optional(),
-  km_since_pms: z.number().optional(),
 });
 export type Vehicle = z.infer<typeof VehicleSchema>;
 
-// LIVE (booking /v1/vehicles/availability)
+export const VehicleListSchema = z.object({ items: z.array(VehicleSchema) });
+export type VehicleList = z.infer<typeof VehicleListSchema>;
+
 export const AvailabilityResponseSchema = z.object({
   start: iso,
   end: iso,
@@ -86,25 +106,42 @@ export const AvailabilityResponseSchema = z.object({
     z.object({
       id: z.number(),
       plate: z.string(),
-      vehicle_class: z.enum(VEHICLE_CLASSES),
-      branch: z.string(),
+      vehicle_class: vehicleClass,
+      branch: branchCode,
       daily_rate: money,
     }),
   ),
 });
 export type AvailabilityResponse = z.infer<typeof AvailabilityResponseSchema>;
 
-const LineSchema = z.object({ label: z.string(), amount: money });
+// Quote and reservation lines. Build labels from `code` (+ from/to). A DROPOFF line with
+// amount null is "to be set": shown, never added (D-27).
+export const QuoteLineSchema = z.object({
+  code: z.enum(["RENTAL", "DROPOFF"]),
+  quantity: z.number().optional(), // RENTAL: days
+  unit_amount: money.optional(),
+  from: branchCode.optional(),
+  to: branchCode.optional(),
+  amount: money.nullable(),
+});
+export type QuoteLine = z.infer<typeof QuoteLineSchema>;
 
-// A-19
 export const QuoteSchema = z.object({
+  vehicle_id: z.number(),
+  vehicle_class: vehicleClass,
+  start: iso,
+  end: iso,
+  currency: z.string(),
+  days: z.number(),
+  pickup_branch: branchCode,
+  return_branch: branchCode,
+  lines: z.array(QuoteLineSchema),
   amount: money,
-  currency: z.literal("PHP"),
-  lines: z.array(LineSchema),
+  dropoff_fee_pending: z.boolean(),
 });
 export type Quote = z.infer<typeof QuoteSchema>;
 
-// LIVE POST /reservations 201
+// POST /reservations 201 (spec "Reservation")
 export const ReservationCreatedSchema = z.object({
   reservation_id: z.string(),
   status: z.enum(RESERVATION_STATUSES),
@@ -113,11 +150,15 @@ export const ReservationCreatedSchema = z.object({
   start: iso,
   end: iso,
   invoice_id: z.string().nullable(),
+  pickup_branch: branchCode,
+  return_branch: branchCode,
+  lines: z.array(QuoteLineSchema),
+  dropoff_fee_pending: z.boolean(),
+  hold_expires_at: iso, // unpaid holds expire here (15 min, D-28)
 });
 export type ReservationCreated = z.infer<typeof ReservationCreatedSchema>;
 
-// LIVE GET /reservations/{id} (spec ReservationDetail + invoice_id, which the backend
-// returns but the spec omits). return_branch and hold_expires_at are A-08/A-09 drafts.
+// GET /reservations/{id} and the items of GET /reservations (spec "ReservationDetail")
 export const ReservationSchema = z.object({
   id: z.string(),
   vehicle_id: z.number(),
@@ -127,19 +168,80 @@ export const ReservationSchema = z.object({
   status: z.enum(RESERVATION_STATUSES),
   amount: money,
   created_at: iso,
-  branch: z.string(),
+  branch: branchCode, // pickup branch
   invoice_id: z.string().nullable(),
-  return_branch: z.string().optional(),
-  hold_expires_at: iso.nullable().optional(),
+  vehicle_class: vehicleClass,
+  return_branch: branchCode,
+  dropoff_fee_pending: z.boolean(),
+  cancel_reason: z.enum(["CUSTOMER", "HOLD_EXPIRED"]).nullable(),
+  cancelled_at: iso.nullable(),
+  hold_expires_at: iso.nullable(), // set only while PENDING_PAYMENT
+  // B5: the second invoice (penalty / drop-off extra) once the car is back. Not in the
+  // spec's `required` list, so absent is allowed; null = nothing to pay.
+  return_invoice_id: z.string().nullable().optional(),
 });
 export type Reservation = z.infer<typeof ReservationSchema>;
 
-// LIVE GET /invoices/{id} + lines[]
+export const ReservationListSchema = z.object({
+  items: z.array(ReservationSchema),
+});
+export type ReservationList = z.infer<typeof ReservationListSchema>;
+
+export const CancelResultSchema = z.object({
+  reservation_id: z.string(),
+  status: z.literal("CANCELLED"),
+  cancel_reason: z.literal("CUSTOMER"),
+  previous_status: z.string(),
+  cancellation_fee: money, // always 0 for now (D-28)
+  cancellation_fee_status: z.literal("OPEN"),
+});
+export type CancelResult = z.infer<typeof CancelResultSchema>;
+
+export const ExtendResultSchema = z.object({
+  reservation_id: z.string(),
+  status: z.string(),
+  end: iso,
+  extension_charge: money, // always 0 for now (D-28)
+  extension_charge_status: z.literal("OPEN"),
+});
+export type ExtendResult = z.infer<typeof ExtendResultSchema>;
+
+// Server-computed invoice line. Lines are append-only; a waiver is a negative WAIVER line.
+export const InvoiceLineSchema = z.object({
+  id: z.number(),
+  code: z.enum(["RENTAL", "DROPOFF", "PENALTY", "WAIVER"]),
+  quantity: z.number(), // RENTAL: days; PENALTY: hours late, rounded up
+  unit_amount: money.nullable(),
+  amount: money.nullable(), // null = not set yet (BR8 drop-off): not charged
+  from: branchCode.optional(),
+  to: branchCode.optional(),
+  hours_late: z.number().optional(),
+  waives_line_id: z.number().optional(),
+  reason: z.string().optional(), // WAIVER only, staff view only
+});
+export type InvoiceLine = z.infer<typeof InvoiceLineSchema>;
+
+export const RefundSchema = z.object({
+  id: z.string(),
+  amount: money,
+  reason: z.enum([
+    "CANCELLED",
+    "HOLD_EXPIRED",
+    "INVOICE_VOID",
+    "DUPLICATE_PAYMENT",
+    "AMOUNT_MISMATCH",
+  ]),
+  status: z.enum(["PENDING", "REFUNDED"]),
+  requested_at: iso,
+  completed_at: iso.nullable(),
+});
+export type Refund = z.infer<typeof RefundSchema>;
+
 export const InvoiceSchema = z.object({
   invoice_id: z.string(),
   reservation_id: z.string(),
-  amount: money,
-  status: z.enum(["PENDING", "PAID"]),
+  amount: money, // sum of the charged lines, computed by billing
+  status: z.enum(INVOICE_STATUSES),
   paid_at: iso.nullable(),
   payments: z.array(
     z.object({
@@ -149,14 +251,26 @@ export const InvoiceSchema = z.object({
       received_at: iso,
     }),
   ),
-  lines: z.array(LineSchema).optional(), // B2 draft: not in the spec yet
+  currency: z.literal("PHP"),
+  voided_at: iso.nullable(),
+  void_reason: z.enum(["CANCELLED", "HOLD_EXPIRED"]).nullable(),
+  lines: z.array(InvoiceLineSchema),
+  refunds: z.array(RefundSchema),
+  // RETURN = the second invoice for a penalty or drop-off extra found at return (D-33).
+  kind: z.enum(["RESERVATION", "RETURN"]).optional(),
 });
 export type Invoice = z.infer<typeof InvoiceSchema>;
 
-export const CheckoutResponseSchema = z.object({ checkout_url: z.string() });
+export const CheckoutResponseSchema = z.object({
+  checkout_url: z.string(),
+  expires_at: iso,
+  invoice_id: z.string(),
+  amount: money,
+  currency: z.literal("PHP"),
+});
 export type CheckoutResponse = z.infer<typeof CheckoutResponseSchema>;
 
-// A-03
+// A-03. The spec gives MeLicence no `required` list, so its fields are optional here too.
 export const MeSchema = z.object({
   user_id: z.string(),
   email: z.string(),
@@ -168,10 +282,10 @@ export const MeSchema = z.object({
   mfa_enabled: z.boolean(),
   licence: z
     .object({
-      id: z.string(),
-      status: z.enum(LICENCE_STATUSES),
-      expiry: z.string(),
-      reason: z.string().nullable(),
+      id: z.string().optional(),
+      status: z.string().optional(),
+      expiry: z.string().optional(),
+      reason: z.string().nullable().optional(),
     })
     .nullable(),
 });
@@ -210,7 +324,7 @@ export type Accepted = z.infer<typeof AcceptedSchema>;
 export const SignupResponseSchema = z.object({ user_id: z.string() });
 export type SignupResponse = z.infer<typeof SignupResponseSchema>;
 
-// A-22
+// A-22. Used for licence uploads and rental photos: POST `fields` + `file` (last) to `url`.
 export const PresignedUrlSchema = z.object({
   url: z.string(),
   fields: z.record(z.string(), z.string()),
@@ -243,53 +357,238 @@ export const LicenceSchema = z.object({
 });
 export type Licence = z.infer<typeof LicenceSchema>;
 
-// B4 draft: desk board. Shape invented by F0-4 (logged as an assumption).
-export const DeskItemSchema = z.object({
-  reservation_id: z.string(),
-  status: z.enum(RESERVATION_STATUSES),
-  customer_name: z.string(),
-  vehicle_id: z.number(),
-  plate: z.string(),
-  vehicle_class: z.enum(VEHICLE_CLASSES),
-  start: iso,
-  end: iso,
-  return_branch: z.string(),
-});
-export type DeskItem = z.infer<typeof DeskItemSchema>;
+// ---- Rentals, desk board, maintenance (B4) ----
+// The spec gives these schemas no `required` list: every field is optional (A-44).
 
-export const BranchTodaySchema = z.object({
-  pickups: z.array(DeskItemSchema),
-  returns: z.array(DeskItemSchema),
-  overdue: z.array(DeskItemSchema),
+export const RentalSummarySchema = z.object({
+  rental_id: z.string().optional(),
+  reservation_id: z.string().optional(),
+  status: z.enum(RENTAL_STATUSES).optional(),
+  vehicle_id: z.number().optional(),
+  plate: z.string().optional(),
+  vehicle_class: z.string().optional(),
+  pickup_branch: z.string().optional(),
+  return_branch: z.string().optional(), // planned return branch
+  start: iso.optional(),
+  end: iso.optional(),
+  invoice_id: z.string().nullable().optional(),
+  hours_late_so_far: z.number().optional(), // only in the board's overdue list
 });
-export type BranchToday = z.infer<typeof BranchTodaySchema>;
+export type RentalSummary = z.infer<typeof RentalSummarySchema>;
 
-// Invented by F0-4. rental id == reservation id (one rental per reservation).
-export const ReleaseResponseSchema = z.object({
-  reservation_id: z.string(),
-  status: z.literal("ACTIVE"),
-  released_at: iso,
+export const RentalListSchema = z.object({
+  items: z.array(RentalSummarySchema).optional(),
 });
-export type ReleaseResponse = z.infer<typeof ReleaseResponseSchema>;
+export type RentalList = z.infer<typeof RentalListSchema>;
 
-export const ReturnResponseSchema = z.object({
-  reservation_id: z.string(),
-  status: z.literal("COMPLETED"),
-  returned_at: iso,
-  penalty: money, // computed by the server (BR2), 0 when on time
-  invoice_id: z.string().nullable(),
-  damage_reported: z.boolean(),
+export const RentalSchema = RentalSummarySchema.extend({
+  customer_id: z.string().optional(),
+  released_at: iso.nullable().optional(),
+  release_odometer_km: z.number().nullable().optional(),
+  release_fuel: z.string().nullable().optional(),
+  overdue_at: iso.nullable().optional(),
+  returned_at: iso.nullable().optional(),
+  actual_return_branch: z.string().nullable().optional(),
+  return_odometer_km: z.number().nullable().optional(),
+  return_fuel: z.string().nullable().optional(),
+  hours_late: z.number().nullable().optional(),
+  dropoff_pending: z.boolean().optional(),
+  return_invoice_id: z.string().nullable().optional(),
+  photos: z
+    .array(
+      z.object({
+        phase: z.enum(["PICKUP", "RETURN", "DAMAGE"]).optional(),
+        angle: z.enum(PHOTO_ANGLES).optional(),
+        url: z.string().optional(), // short-lived (5 min) presigned link
+      }),
+    )
+    .optional(),
+  damage_report: z.record(z.string(), z.unknown()).nullable().optional(),
 });
-export type ReturnResponse = z.infer<typeof ReturnResponseSchema>;
+export type Rental = z.infer<typeof RentalSchema>;
+
+export const TodayBoardSchema = z.object({
+  branch: z.string().optional(),
+  date: z.string().optional(),
+  timezone: z.string().optional(),
+  pickups: z.array(RentalSummarySchema).optional(),
+  returns: z.array(RentalSummarySchema).optional(),
+  overdue: z.array(RentalSummarySchema).optional(),
+  counts: z
+    .object({
+      pickups: z.number().optional(),
+      returns: z.number().optional(),
+      overdue: z.number().optional(),
+    })
+    .optional(),
+});
+export type TodayBoard = z.infer<typeof TodayBoardSchema>;
+
+export const ReleaseResultSchema = z.object({
+  rental_id: z.string().optional(),
+  status: z.literal("RELEASED").optional(),
+  released_at: iso.optional(),
+  vehicle_id: z.number().optional(),
+  odometer_km: z.number().optional(),
+  fuel: fuel.optional(),
+  photos: z.number().optional(), // how many photos were stored
+});
+export type ReleaseResult = z.infer<typeof ReleaseResultSchema>;
+
+export const ReturnResultSchema = z.object({
+  rental_id: z.string().optional(),
+  status: z.literal("RETURNED").optional(),
+  returned_at: iso.optional(),
+  return_branch: z.string().optional(),
+  odometer_km: z.number().optional(),
+  fuel: fuel.optional(),
+  hours_late: z.number().optional(), // whole hours, rounded up (BR2)
+  dropoff_pending: z.boolean().optional(), // true: cross-branch fee not set, nothing charged
+  damage_report_id: z.string().nullable().optional(),
+  // A second invoice (kind RETURN) when a penalty or drop-off extra is due; else null.
+  return_invoice: z
+    .object({
+      invoice_id: z.string().optional(),
+      amount: money.optional(),
+      status: z.string().optional(),
+      lines: z.array(InvoiceLineSchema).optional(),
+    })
+    .nullable()
+    .optional(),
+});
+export type ReturnResult = z.infer<typeof ReturnResultSchema>;
 
 export const MaintenanceRecordSchema = z.object({
-  id: z.string(),
-  vehicle_id: z.number(),
-  kind: z.enum(MAINTENANCE_KINDS),
-  performed_on: z.string(),
-  odometer_km: z.number(),
-  notes: z.string(),
+  id: z.number().optional(),
+  kind: z.string().optional(),
+  odometer_km: z.number().optional(),
+  notes: z.string().nullable().optional(),
+  recorded_by: z.string().optional(),
+  performed_at: iso.optional(),
 });
 export type MaintenanceRecord = z.infer<typeof MaintenanceRecordSchema>;
 
+export const MaintenanceSchema = z.object({
+  vehicle_id: z.number().optional(),
+  odometer_km: z.number().optional(),
+  odometer_at_last_pms: z.number().optional(),
+  since_pms_km: z.number().optional(),
+  pms_status: z.enum(PMS_STATUSES).optional(),
+  next_pms_due_at_km: z.number().optional(),
+  records: z.array(MaintenanceRecordSchema).optional(),
+});
+export type Maintenance = z.infer<typeof MaintenanceSchema>;
+
 export const VoidSchema = z.undefined();
+
+// ---- B5: dead-letter queues (it_admin) and reports (owner_admin, fleet_admin) ----
+
+// GET /admin/dlq. The spec gives these objects no `required` list: optional (A-44).
+export const DlqQueueListSchema = z.object({
+  items: z
+    .array(
+      z.object({
+        queue: z.enum(DLQ_QUEUES).optional(),
+        depth: z.number().int().optional(),
+      }),
+    )
+    .optional(),
+});
+export type DlqQueueList = z.infer<typeof DlqQueueListSchema>;
+
+// GET /admin/dlq/{queue}/messages. `body` is any JSON, personal keys already "[removed]".
+export const DlqMessagesSchema = z.object({
+  queue: z.string().optional(),
+  items: z
+    .array(
+      z.object({
+        message_id: z.string().optional(),
+        queue: z.string().optional(),
+        error: z.string().nullable().optional(),
+        original_routing_key: z.string().nullable().optional(),
+        retries: z.number().int().optional(),
+        body: z.unknown().optional(),
+      }),
+    )
+    .optional(),
+  next_offset: z.number().int().nullable().optional(),
+});
+export type DlqMessages = z.infer<typeof DlqMessagesSchema>;
+
+// POST /admin/dlq/{queue}/replay
+export const DlqReplaySchema = z.object({
+  replayed: z.boolean().optional(),
+  message_id: z.string().optional(),
+  queue: z.string().optional(), // the queue it was sent back to, not the DLQ
+});
+export type DlqReplay = z.infer<typeof DlqReplaySchema>;
+
+const UTILISATION_BANDS = [
+  "BELOW_TARGET",
+  "ON_TARGET",
+  "ABOVE_TARGET",
+  "NO_DATA",
+] as const;
+
+// GET /reports/dashboard. The spec only says `type: object` and shows an example; the
+// shape here follows that example and the B5 note (A-14). Every figure is computed by the
+// server; the browser only formats them.
+export const DashboardSchema = z.object({
+  period: z.object({ from: z.string(), to: z.string(), timezone: z.string() }),
+  branch: branchCode.nullable(),
+  bookings: z.object({
+    created: z.number().int(),
+    confirmed: z.number().int(),
+    cancelled: z.number().int(),
+    expired: z.number().int(),
+  }),
+  revenue: z.object({
+    paid: money,
+    refunded: money,
+    net: money,
+    reservation: money,
+    return: money,
+    currency: z.string(),
+  }),
+  utilisation: z.array(
+    z.object({
+      branch: branchCode,
+      vehicle_class: vehicleClass,
+      vehicles: z.number().int(),
+      rented_hours: z.number(),
+      available_hours: z.number(),
+      utilisation_pct: z.number().nullable(), // NO_DATA has no available hours
+      band: z.enum(UTILISATION_BANDS),
+    }),
+  ),
+  overdue: z.object({ count: z.number().int() }),
+  fleet_status: z.array(
+    z.object({
+      branch: branchCode,
+      status: z.enum(VEHICLE_STATUSES),
+      count: z.number().int(),
+    }),
+  ),
+  outstanding_return_charges: z.object({
+    count: z.number().int(),
+    amount: money,
+  }),
+  target_band_pct: z.tuple([z.number(), z.number()]),
+});
+export type Dashboard = z.infer<typeof DashboardSchema>;
+
+// GET /reports/fleet-status
+export const FleetStatusSchema = z.object({
+  items: z.array(
+    z.object({
+      branch: branchCode,
+      vehicle_class: vehicleClass,
+      status: z.enum(VEHICLE_STATUSES),
+      count: z.number().int(),
+    }),
+  ),
+});
+export type FleetStatus = z.infer<typeof FleetStatusSchema>;
+
+// GET /reports/export.csv answers text/csv: the client hands back the text as is.
+export const CsvSchema = z.string();

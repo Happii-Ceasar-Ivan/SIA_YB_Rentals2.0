@@ -6,6 +6,7 @@ import { defineConfig, devices } from "@playwright/test";
 export default defineConfig({
   testDir: "e2e",
   outputDir: ".cache/test-results",
+  globalSetup: "./e2e/warm-dev.ts",
   reporter: "list",
   webServer: [
     {

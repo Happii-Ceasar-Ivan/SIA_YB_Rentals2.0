@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { ApiProblem, createApiClient } from "../client";
 import type { TransportRequest } from "../transport";
+import { getState } from "./state";
 import {
   MOCK_PASSWORD,
   MOCK_TOTP,
@@ -27,7 +28,7 @@ const trip = {
   vehicle_id: 1,
   start: "2026-12-10T10:00:00+08:00",
   end: "2026-12-12T10:00:00+08:00",
-  return_branch: "Quezon City",
+  return_branch: "QC" as const,
 };
 
 async function problemOf(p: Promise<unknown>): Promise<ApiProblem["problem"]> {
@@ -39,6 +40,12 @@ async function problemOf(p: Promise<unknown>): Promise<ApiProblem["problem"]> {
   }
   throw new Error("Expected the call to fail with a problem");
 }
+
+const pickupPhotos = (rentalId: string) =>
+  (["FRONT", "REAR", "LEFT", "RIGHT"] as const).map((angle) => ({
+    angle,
+    key: `rentals/${rentalId}/${angle.toLowerCase()}.jpg`,
+  }));
 
 const send = (
   req: Partial<TransportRequest> & Pick<TransportRequest, "method" | "path">,
@@ -169,18 +176,154 @@ describe("availability and quotes", () => {
     expect(p.status).toBe(400);
   });
 
-  it("prices days = ceil(hours / 24) and adds a drop-off line for another branch", async () => {
-    // Vehicle 1: Economy Sedan at Quezon City, 1,500 a day. 50 hours = 3 days.
+  it("prices days = ceil(hours / 24) and adds a DROPOFF line with no amount for another branch", async () => {
+    // Vehicle 1: Economy Sedan at QC, 1,500 a day. 50 hours = 3 days.
     const q = await api.quote({
       vehicle_id: 1,
       start: "2026-12-10T10:00:00+08:00",
       end: "2026-12-12T12:00:00+08:00",
-      return_branch: "Makati",
+      return_branch: "MKT",
     });
-    expect(q.lines.map((l) => l.amount)).toEqual([4500, 500]);
-    expect(q.amount).toBe(5000);
+    expect(q.lines).toEqual([
+      { code: "RENTAL", quantity: 3, unit_amount: 1500, amount: 4500 },
+      { code: "DROPOFF", quantity: 1, from: "QC", to: "MKT", amount: null },
+    ]);
+    // The null drop-off amount is never added (D-27).
+    expect(q.amount).toBe(4500);
+    expect(q.dropoff_fee_pending).toBe(true);
+    expect(q.pickup_branch).toBe("QC");
+    expect(q.return_branch).toBe("MKT");
+    expect(q.days).toBe(3);
     expect(q.currency).toBe("PHP");
-    expect(q.lines[0].label).toBe("Economy Sedan, 3 days at 1,500 a day");
+  });
+
+  it("defaults the return branch to the vehicle's branch (no drop-off line)", async () => {
+    const q = await api.quote({
+      vehicle_id: 1,
+      start: "2026-12-10T10:00:00+08:00",
+      end: "2026-12-11T10:00:00+08:00",
+    });
+    expect(q.return_branch).toBe("QC");
+    expect(q.lines.map((l) => l.code)).toEqual(["RENTAL"]);
+    expect(q.dropoff_fee_pending).toBe(false);
+  });
+
+  it("answers 409 for a vehicle in maintenance", async () => {
+    const p = await problemOf(api.quote({ ...trip, vehicle_id: 12 }));
+    expect(p.status).toBe(409);
+  });
+});
+
+describe("holds, cancel and invoices", () => {
+  it("marks an expired hold CANCELLED / HOLD_EXPIRED and its invoice VOID", async () => {
+    as(CUST2);
+    const r = await api.reserve(trip, "k-hold-3");
+    // Move the mock clock past the 15 minute hold on the same state.
+    const state = getState();
+    const rec = state.reservations.get(r.reservation_id)!;
+    rec.hold_expires_at = "2026-12-04T08:59:00+08:00";
+    const got = await api.reservation(r.reservation_id);
+    expect(got.status).toBe("CANCELLED");
+    expect(got.cancel_reason).toBe("HOLD_EXPIRED");
+    expect(got.hold_expires_at).toBeNull();
+    const inv = await api.invoice(r.invoice_id!);
+    expect(inv.status).toBe("VOID");
+    expect(inv.void_reason).toBe("HOLD_EXPIRED");
+    const p = await problemOf(api.checkout(r.invoice_id!));
+    expect(p.status).toBe(409);
+    expect(p.invoice_status).toBe("VOID");
+  });
+
+  it("refunds a paid booking on cancel (invoice REFUNDED)", async () => {
+    as(CUST1);
+    const res = await api.cancelReservation(SEED.pickupReady);
+    expect(res).toMatchObject({
+      status: "CANCELLED",
+      cancel_reason: "CUSTOMER",
+      previous_status: "CONFIRMED",
+      cancellation_fee: 0,
+      cancellation_fee_status: "OPEN",
+    });
+    const detail = await api.reservation(SEED.pickupReady);
+    const inv = await api.invoice(detail.invoice_id!);
+    expect(inv.status).toBe("REFUNDED");
+    expect(inv.refunds).toHaveLength(1);
+    expect(inv.refunds[0].reason).toBe("CANCELLED");
+  });
+
+  it("extends without charge: the end moves, the invoice does not", async () => {
+    as(CUST1);
+    const before = await api.invoice(
+      (await api.reservation(SEED.pickupReady)).invoice_id!,
+    );
+    const res = await api.extendReservation(SEED.pickupReady, {
+      new_end: "2026-12-09T10:00:00+08:00",
+    });
+    expect(res.extension_charge).toBe(0);
+    expect(res.extension_charge_status).toBe("OPEN");
+    const after = await api.invoice(before.invoice_id);
+    expect(after.amount).toBe(before.amount);
+    expect(after.status).toBe("PAID");
+  });
+
+  it("waives one whole fee line, ignores an amount, and hides the reason from the customer", async () => {
+    as(STAFF);
+    const ret = await api.returnRental(
+      SEED.rentalOverdue,
+      {
+        odometer_km: 22500,
+        fuel: "HALF",
+        return_branch: "MKT",
+        photos: pickupPhotos(SEED.rentalOverdue),
+      },
+      "ret-w",
+    );
+    const invoiceId = ret.return_invoice!.invoice_id!;
+    const line = ret.return_invoice!.lines![0];
+    as("u-owner-1");
+    // the rental line cannot be waived (422), and a short reason is refused (422)
+    as(CUST1);
+    const booked = await api.reserve(trip, "k-w");
+    const rentalLine = (await api.invoice(booked.invoice_id!)).lines[0];
+    as("u-owner-1");
+    expect(
+      (
+        await problemOf(
+          api.waive(booked.invoice_id!, {
+            line_id: rentalLine.id,
+            reason: "Goodwill",
+          }),
+        )
+      ).status,
+    ).toBe(422);
+    expect(
+      (
+        await problemOf(
+          api.waive(invoiceId, { line_id: line.id, reason: "no" }),
+        )
+      ).status,
+    ).toBe(422);
+    const waived = await api.waive(invoiceId, {
+      line_id: line.id,
+      reason: "Roads closed in the typhoon",
+      // @ts-expect-error an amount is never sent; the server ignores it
+      amount: 1,
+    });
+    expect(waived.amount).toBe(0);
+    const w = waived.lines.find((l) => l.code === "WAIVER")!;
+    expect(w).toMatchObject({ amount: -900, waives_line_id: line.id });
+    expect(w.reason).toBe("Roads closed in the typhoon");
+    expect(
+      (
+        await problemOf(
+          api.waive(invoiceId, { line_id: line.id, reason: "Again, please" }),
+        )
+      ).status,
+    ).toBe(409);
+    // the customer sees the waiver line without its reason
+    as(CUST2);
+    const seen = await api.invoice(invoiceId);
+    expect(seen.lines.find((l) => l.code === "WAIVER")?.reason).toBeUndefined();
   });
 });
 
@@ -210,7 +353,10 @@ describe("login", () => {
       password: MOCK_PASSWORD,
       totp: MOCK_TOTP,
     });
-    expect("access_token" in good && good.access_token).toBe(`mock.${STAFF}`);
+    // issued tokens carry a generation so the mock can force expiry (F2)
+    expect("access_token" in good && good.access_token).toMatch(
+      new RegExp(`^mock\\.${STAFF}\\.\\d+$`),
+    );
   });
 
   it("sends staff without MFA through setup, then signs them in", async () => {
@@ -259,63 +405,199 @@ describe("licences", () => {
 });
 
 describe("desk", () => {
-  it("release returns 422 listing every missing check", async () => {
+  const releaseBody = (rentalId: string) => ({
+    odometer_km: 12000,
+    fuel: "FULL" as const,
+    photos: pickupPhotos(rentalId),
+  });
+  const codes = (p: { errors?: { code?: string }[] }) =>
+    (p.errors ?? []).map((e) => e.code);
+
+  it("release answers 422 with every unmet rule in errors[] as {code, ...extra}", async () => {
     as(STAFF);
     const p = await problemOf(
-      api.releaseRental(SEED.pickupBlocked, {}, "rel-1"),
+      api.releaseRental(
+        SEED.rentalPickupBlocked,
+        { odometer_km: 100, fuel: "FULL", photos: [] },
+        "rel-1",
+      ),
     );
     expect(p.status).toBe(422);
-    expect(p.missing).toEqual(["licence", "payment", "photos"]);
+    expect(codes(p)).toEqual([
+      "LICENCE_NOT_VERIFIED",
+      "INVOICE_NOT_PAID",
+      "PICKUP_PHOTOS_MISSING",
+      "ODOMETER_BELOW_RECORD",
+    ]);
+    const unpaid = p.errors!.find((e) => e.code === "INVOICE_NOT_PAID")!;
+    expect(unpaid.invoice_status).toBe("PENDING");
+    const photos = p.errors!.find((e) => e.code === "PICKUP_PHOTOS_MISSING")!;
+    expect(photos.missing_angles).toEqual(["FRONT", "REAR", "LEFT", "RIGHT"]);
+    // a photo from another rental is PHOTO_INVALID
+    const bad = await problemOf(
+      api.releaseRental(
+        SEED.rentalPickupReady,
+        {
+          ...releaseBody(SEED.rentalPickupReady),
+          photos: pickupPhotos("other"),
+        },
+        "rel-1b",
+      ),
+    );
+    expect(codes(bad)).toContain("PHOTO_INVALID");
   });
 
   it("release succeeds when licence, payment and photos are in order", async () => {
     as(STAFF);
     const r = await api.releaseRental(
-      SEED.pickupReady,
-      { photos: ["rental_photo/a"] },
+      SEED.rentalPickupReady,
+      releaseBody(SEED.rentalPickupReady),
       "rel-2",
     );
-    expect(r.status).toBe("ACTIVE");
+    expect(r.status).toBe("RELEASED");
+    expect(r.photos).toBe(4);
+    expect((await api.reservation(SEED.pickupReady)).status).toBe("ACTIVE");
+    const rental = await api.rental(SEED.rentalPickupReady);
+    expect(rental.status).toBe("RELEASED");
+    expect(rental.photos).toHaveLength(4);
+    // a second release is 409 (not READY any more)
+    expect(
+      (
+        await problemOf(
+          api.releaseRental(
+            SEED.rentalPickupReady,
+            releaseBody(SEED.rentalPickupReady),
+            "rel-3",
+          ),
+        )
+      ).status,
+    ).toBe(409);
   });
 
-  it("return charges ceil(hours late) x class rate: 3 h late on a Family SUV = 900", async () => {
+  it("finds a rental by reservation, and a READY rental is hidden from another branch's desk", async () => {
+    as(STAFF);
+    const found = await api.findRental(SEED.pickupReady);
+    expect(found.items?.map((i) => i.rental_id)).toEqual([
+      SEED.rentalPickupReady,
+    ]);
+    as("u-staff-2"); // QC desk
+    expect((await api.findRental(SEED.pickupReady)).items).toEqual([]);
+    expect((await problemOf(api.rental(SEED.rentalPickupReady))).status).toBe(
+      404,
+    );
+    // a car that is out can be seen by any desk
+    expect((await api.rental(SEED.rentalActiveToday)).status).toBe("RELEASED");
+  });
+
+  it("return: 3 h late on a Family SUV = a RETURN invoice with a PENALTY line of 900", async () => {
     as(STAFF);
     const r = await api.returnRental(
-      SEED.overdue,
-      { odometer: 23000, fuel: "1/2", photos: ["rental_photo/b"] },
+      SEED.rentalOverdue,
+      {
+        odometer_km: 22500,
+        fuel: "HALF",
+        return_branch: "MKT",
+        photos: pickupPhotos(SEED.rentalOverdue),
+      },
       "ret-1",
     );
-    expect(r.penalty).toBe(900);
-    expect(r.status).toBe("COMPLETED");
-    const inv = await api.invoice(r.invoice_id!);
+    expect(r.status).toBe("RETURNED");
+    expect(r.hours_late).toBe(3);
+    expect(r.dropoff_pending).toBe(false);
+    expect(r.return_invoice?.amount).toBe(900);
+    expect(r.return_invoice?.lines?.[0]).toMatchObject({
+      code: "PENALTY",
+      quantity: 3,
+      unit_amount: 300,
+      amount: 900,
+      hours_late: 3,
+    });
+    as("u-cust-2");
+    const inv = await api.invoice(r.return_invoice!.invoice_id!);
+    expect(inv.kind).toBe("RETURN");
     expect(inv.status).toBe("PENDING");
-    expect(inv.lines?.at(-1)?.amount).toBe(900);
+    // the booking invoice never changes
+    const booking = await api.invoice(
+      (await api.reservation(SEED.overdue)).invoice_id!,
+    );
+    expect(booking.kind).toBe("RESERVATION");
+    expect(booking.status).toBe("PAID");
+    expect((await api.reservation(SEED.overdue)).status).toBe("COMPLETED");
   });
 
-  it("return needs an Idempotency-Key", async () => {
+  it("return needs an Idempotency-Key, the desk's own branch, and photos", async () => {
     as(STAFF);
+    const body = {
+      odometer_km: 22500,
+      fuel: "FULL" as const,
+      return_branch: "MKT" as const,
+      photos: [],
+    };
     const res = await send({
       method: "POST",
-      path: `/rentals/${SEED.overdue}/return`,
-      body: { odometer: 23000, fuel: "F", photos: [] },
+      path: `/rentals/${SEED.rentalOverdue}/return`,
+      body,
     });
     expect(res.status).toBe(400);
+    const other = await problemOf(
+      api.returnRental(
+        SEED.rentalOverdue,
+        { ...body, return_branch: "QC" },
+        "ret-2",
+      ),
+    );
+    expect(other.status).toBe(403);
+    const none = await problemOf(
+      api.returnRental(SEED.rentalOverdue, body, "ret-3"),
+    );
+    expect(codes(none)).toEqual(["RETURN_PHOTOS_MISSING"]);
   });
 
   it("lists today's pickups, returns and overdue for the staff member's branch", async () => {
     as(STAFF);
-    const t = await api.branchToday("br-mkt");
-    expect(t.pickups.map((i) => i.reservation_id)).toEqual(
+    const t = await api.branchToday("MKT");
+    expect(t.timezone).toBe("Asia/Manila");
+    expect(t.pickups?.map((i) => i.reservation_id)).toEqual(
       expect.arrayContaining([SEED.pickupReady, SEED.pickupBlocked]),
     );
-    expect(t.returns.map((i) => i.reservation_id)).toEqual([SEED.activeToday]);
-    expect(t.overdue.map((i) => i.reservation_id)).toEqual([SEED.overdue]);
-    expect((await problemOf(api.branchToday("br-qc"))).status).toBe(403);
+    expect(t.returns?.map((i) => i.reservation_id)).toEqual([SEED.activeToday]);
+    expect(t.overdue?.map((i) => i.reservation_id)).toEqual([SEED.overdue]);
+    expect(t.overdue?.[0].hours_late_so_far).toBe(3);
+    expect(t.counts).toEqual({ pickups: 2, returns: 1, overdue: 1 });
+    expect((await problemOf(api.branchToday("QC"))).status).toBe(403);
+  });
+});
+
+describe("maintenance and vehicles", () => {
+  it("records a PMS and resets the vehicle to OK", async () => {
+    as("u-fleet-1");
+    const before = await api.maintenance(11);
+    expect(before.pms_status).toBe("DUE");
+    expect(before.records).toHaveLength(1);
+    const after = await api.addMaintenance(11, { notes: "Done" });
+    expect(after.pms_status).toBe("OK");
+    expect(after.since_pms_km).toBe(0);
+    expect(after.records).toHaveLength(2);
+    // below the current odometer is 422
+    expect(
+      (await problemOf(api.addMaintenance(11, { odometer_km: 1 }))).status,
+    ).toBe(422);
+  });
+
+  it("lists vehicles for staff only, as { items }", async () => {
+    as(null);
+    expect((await problemOf(api.vehicles())).status).toBe(401);
+    as("u-fleet-1");
+    const list = await api.vehicles({
+      branch: "MKT",
+      vehicle_class: "ECONOMY_SEDAN",
+    });
+    expect(list.items.map((v) => v.id)).toEqual([2, 5]);
   });
 });
 
 describe("rate card (A-41)", () => {
-  it("returns server ladder totals for hours 1-6 and no BR8 amount yet", async () => {
+  it("returns server ladder totals for hours 1-6 and a drop-off matrix with no amounts yet", async () => {
     const card = await api.rates();
     const suv = card.classes.find((c) => c.vehicle_class === "FAMILY_SUV")!;
     expect(suv.daily_rate).toBe(2500);
@@ -323,6 +605,93 @@ describe("rate card (A-41)", () => {
     expect(suv.overdue_ladder.map((r) => r.total)).toEqual([
       300, 600, 900, 1200, 1500, 1800,
     ]);
-    expect(card.dropoff_fee).toBeNull();
+    expect(card.dropoff_fees).toEqual([
+      { from: "QC", to: "MKT", fee: null },
+      { from: "QC", to: "NAIA", fee: null },
+      { from: "MKT", to: "NAIA", fee: null },
+    ]);
+  });
+});
+
+describe("dead-letter queues and reports (B5)", () => {
+  beforeEach(() => resetMockState({ now: NOW }));
+
+  it("lists depths, peeks without removing, and replay removes one message", async () => {
+    as("u-it-1");
+    const depths = await api.dlqQueues();
+    expect(depths.items).toHaveLength(5);
+    expect(
+      depths.items?.find((i) => i.queue === "rental.booking.q.dlq")?.depth,
+    ).toBe(2);
+
+    const page = await api.dlqMessages("rental.booking.q.dlq", { limit: 1 });
+    expect(page.items).toHaveLength(1);
+    expect(page.next_offset).toBe(1);
+    expect((await api.dlqMessages("rental.booking.q.dlq")).items).toHaveLength(
+      2,
+    ); // peeking removed nothing
+
+    const id = page.items![0].message_id!;
+    const out = await api.replayDeadLetter("rental.booking.q.dlq", id);
+    expect(out).toEqual({
+      replayed: true,
+      message_id: id,
+      queue: "rental.booking.q",
+    });
+    expect(
+      (await problemOf(api.replayDeadLetter("rental.booking.q.dlq", id)))
+        .status,
+    ).toBe(404);
+  });
+
+  it("answers 403 to other roles, 404 for an unknown queue, 422 past offset+limit 500", async () => {
+    as("u-owner-1");
+    expect((await problemOf(api.dlqQueues())).status).toBe(403);
+    as("u-it-1");
+    const bad = "nope.dlq" as never;
+    expect((await problemOf(api.dlqMessages(bad))).status).toBe(404);
+    expect(
+      (
+        await problemOf(
+          api.dlqMessages("notification.dlq", { limit: 100, offset: 450 }),
+        )
+      ).status,
+    ).toBe(422);
+  });
+
+  it("limits the dashboard to owner_admin and a 366-day period", async () => {
+    as("u-fleet-1");
+    expect(
+      (
+        await problemOf(
+          api.reportDashboard({ from: "2026-12-01", to: "2026-12-31" }),
+        )
+      ).status,
+    ).toBe(403);
+    expect((await api.reportFleetStatus()).items.length).toBeGreaterThan(0);
+    as("u-owner-1");
+    const p = await problemOf(
+      api.reportDashboard({ from: "2025-01-01", to: "2026-12-31" }),
+    );
+    expect([p.status, p.title]).toEqual([422, "Invalid period"]);
+    const d = await api.reportDashboard({
+      from: "2026-12-01",
+      to: "2026-12-31",
+      branch: "MKT",
+    });
+    expect(d.branch).toBe("MKT");
+    expect(d.target_band_pct).toEqual([55, 80]);
+  });
+
+  it("exports CSV text with the header row and negative refunds", async () => {
+    as("u-owner-1");
+    const csv = await api.reportExportCsv({
+      type: "bookings",
+      from: "2026-12-01",
+      to: "2026-12-31",
+    });
+    expect(csv.split("\r\n")[0]).toBe(
+      "reservation_id,status,vehicle_class,pickup_branch,return_branch,start_at,end_at,created_at,confirmed_at,cancelled_at",
+    );
   });
 });

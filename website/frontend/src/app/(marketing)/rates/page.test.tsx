@@ -74,8 +74,12 @@ describe("Rates page", () => {
     );
     expect(within(row).getByRole("img", { name: "1,800" })).toBeInTheDocument();
     expect(
-      screen.getByText("The fee is shown in your quote before you pay."),
+      screen.getByText(
+        "The fee for your trip is shown in your quote before you pay.",
+      ),
     ).toBeInTheDocument();
+    // The matrix amounts are null on the server, so each pair says "to be set".
+    expect(screen.getAllByText(/: to be set$/)).toHaveLength(3);
     expect(screen.getAllByText(/Rates from/).length).toBeGreaterThan(0);
   });
 
