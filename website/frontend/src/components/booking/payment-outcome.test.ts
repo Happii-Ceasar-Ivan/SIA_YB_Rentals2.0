@@ -165,7 +165,7 @@ describe("classify", () => {
 });
 
 describe("matches", () => {
-  it("needs the reservation and invoice to point at each other", () => {
+  it("accepts the referenced booking invoice", () => {
     const q = {
       invoiceId: INV,
       reservationId: RES,
@@ -174,6 +174,41 @@ describe("matches", () => {
     expect(matches(snap(), q)).toBe(true);
     expect(matches(snap({ invoice_id: "other" }), q)).toBe(false);
     expect(matches(snap({}, { reservation_id: "other" }), q)).toBe(false);
+  });
+
+  it("accepts only a RETURN invoice referenced by the booking", () => {
+    const returnId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const q = {
+      invoiceId: returnId,
+      reservationId: RES,
+      status: "success" as const,
+    };
+    const s = snap(
+      { return_invoice_id: returnId },
+      { invoice_id: returnId, kind: "RETURN" },
+    );
+    expect(matches(s, q)).toBe(true);
+    expect(matches(snap({}, { invoice_id: returnId, kind: "RETURN" }), q)).toBe(
+      false,
+    );
+    expect(
+      matches(
+        snap(
+          { return_invoice_id: returnId },
+          { invoice_id: returnId, kind: "RESERVATION" },
+        ),
+        q,
+      ),
+    ).toBe(false);
+    expect(
+      matches(
+        snap(
+          { return_invoice_id: returnId },
+          { invoice_id: returnId, reservation_id: "other", kind: "RETURN" },
+        ),
+        q,
+      ),
+    ).toBe(false);
   });
 });
 

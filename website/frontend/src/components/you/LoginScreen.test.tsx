@@ -1,19 +1,26 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiNetworkError, ApiProblem } from "@/api";
+import { api, ApiNetworkError, ApiProblem } from "@/api";
 import { LoginScreen } from "./LoginScreen";
 
 const h = vi.hoisted(() => ({
   replace: vi.fn(),
   signIn: vi.fn(),
+  completeMfaSetup: vi.fn(),
   status: "anonymous" as string,
+  user: null as { role: string } | null,
 }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: h.replace, push: vi.fn() }),
 }));
 vi.mock("@/api/session/useSession", () => ({
-  useSession: () => ({ status: h.status, signIn: h.signIn }),
+  useSession: () => ({
+    status: h.status,
+    user: h.user,
+    signIn: h.signIn,
+    completeMfaSetup: h.completeMfaSetup,
+  }),
 }));
 
 const problem = (
@@ -32,8 +39,10 @@ async function fill(email = "ana@example.test", password = "secret-pass") {
 }
 
 beforeEach(() => {
+  vi.restoreAllMocks();
   vi.clearAllMocks();
   h.status = "anonymous";
+  h.user = null;
 });
 
 describe("LoginScreen", () => {
@@ -85,7 +94,10 @@ describe("LoginScreen", () => {
   it("asks for the 6-digit code when the server does, then sends it", async () => {
     h.signIn
       .mockRejectedValueOnce(problem(401, { mfa_required: true }))
-      .mockResolvedValueOnce({ kind: "signedIn", user: me });
+      .mockResolvedValueOnce({
+        kind: "signedIn",
+        user: { ...me, role: "branch_staff" },
+      });
     render(<LoginScreen />);
     const user = await fill();
     await user.click(screen.getByRole("button", { name: "Sign in" }));
@@ -104,22 +116,87 @@ describe("LoginScreen", () => {
       password: "secret-pass",
       totp: "123456",
     });
-    expect(h.replace).toHaveBeenCalledWith("/search");
+    expect(h.replace).toHaveBeenCalledWith("/staff");
   });
 
-  it("says staff sign-in is not available when setup is required", async () => {
+  it("enrolls a first-time staff sign-in with an in-memory QR and code", async () => {
+    vi.spyOn(api, "enrollMfa").mockResolvedValue({
+      otpauth_uri: "otpauth://totp/YB%20Rentals:staff?secret=ABC123",
+      secret: "ABC123",
+    });
+    const storageWrite = vi.spyOn(Storage.prototype, "setItem");
+    const consoleMethods = [
+      vi.spyOn(console, "log").mockImplementation(() => undefined),
+      vi.spyOn(console, "warn").mockImplementation(() => undefined),
+      vi.spyOn(console, "error").mockImplementation(() => undefined),
+    ];
     h.signIn.mockResolvedValue({
       kind: "mfaSetupRequired",
-      setupToken: "t",
+      setupToken: "setup-only",
+      expiresIn: 300,
+    });
+    h.completeMfaSetup.mockResolvedValue({ ...me, role: "branch_staff" });
+    render(<LoginScreen />);
+    const user = await fill();
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(await screen.findByText("ABC123")).toBeVisible();
+    expect(api.enrollMfa).toHaveBeenCalledWith("setup-only");
+    expect(
+      screen.getByRole("img", { name: "Authenticator setup QR code" }),
+    ).toBeVisible();
+    const code = screen.getByLabelText("6-digit code");
+    await user.type(code, "123456");
+    await user.click(screen.getByRole("button", { name: "Confirm setup" }));
+    expect(h.completeMfaSetup).toHaveBeenCalledWith("123456", "setup-only");
+    expect(h.replace).toHaveBeenCalledWith("/staff");
+    expect(screen.queryByText("ABC123")).toBeNull();
+    expect(storageWrite).not.toHaveBeenCalled();
+    const loggedText = JSON.stringify(
+      consoleMethods.flatMap((method) => method.mock.calls.flat()),
+    );
+    expect(loggedText).not.toMatch(/ABC123|otpauth:|setup-only|123456/);
+    expect(window.location.search).not.toMatch(
+      /ABC123|otpauth:|setup-only|123456/,
+    );
+    expect(JSON.stringify(h.replace.mock.calls)).not.toMatch(
+      /ABC123|otpauth:|setup-only|123456/,
+    );
+  });
+
+  it("requires exactly six digits before confirming staff enrollment", async () => {
+    vi.spyOn(api, "enrollMfa").mockResolvedValue({
+      otpauth_uri: "otpauth://totp/YB%20Rentals:staff?secret=ABC123",
+      secret: "ABC123",
+    });
+    h.signIn.mockResolvedValue({
+      kind: "mfaSetupRequired",
+      setupToken: "setup-only",
       expiresIn: 300,
     });
     render(<LoginScreen />);
     const user = await fill();
     await user.click(screen.getByRole("button", { name: "Sign in" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Staff sign-in is not available here.",
-    );
-    expect(h.replace).not.toHaveBeenCalled();
+    const code = await screen.findByLabelText("6-digit code");
+    await user.type(code, "12345");
+    await user.click(screen.getByRole("button", { name: "Confirm setup" }));
+    expect(
+      screen.getByText("Enter the 6-digit code from your authenticator app."),
+    ).toBeVisible();
+    expect(h.completeMfaSetup).not.toHaveBeenCalled();
+  });
+
+  it("sends an authenticated customer away from the staff shell", () => {
+    h.status = "authenticated";
+    h.user = { role: "customer" };
+    render(<LoginScreen next="/staff" />);
+    expect(h.replace).toHaveBeenCalledWith("/search");
+  });
+
+  it("allows an authenticated staff member to return to the staff shell", () => {
+    h.status = "authenticated";
+    h.user = { role: "branch_staff" };
+    render(<LoginScreen next="/staff/bookings" />);
+    expect(h.replace).toHaveBeenCalledWith("/staff/bookings");
   });
 
   it("tells a rate-limited person to try again in a minute", async () => {
@@ -165,6 +242,7 @@ describe("LoginScreen", () => {
 
   it("moves on at once when already signed in", () => {
     h.status = "authenticated";
+    h.user = { role: "customer" };
     render(<LoginScreen next="/book/licence" />);
     expect(h.replace).toHaveBeenCalledWith("/book/licence");
   });

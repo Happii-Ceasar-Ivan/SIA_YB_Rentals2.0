@@ -99,15 +99,19 @@ export function BillPanel({
   invoice,
   dropoffPending,
   lit,
+  title = "Amount to pay",
+  headingId = "py-bill-h",
 }: {
   invoice: Invoice;
   dropoffPending: boolean;
   lit: boolean;
+  title?: string;
+  headingId?: string;
 }) {
   return (
-    <section className="py-bill on-dark" aria-labelledby="py-bill-h">
-      <h2 id="py-bill-h" className="py-h2">
-        Amount to pay
+    <section className="py-bill on-dark" aria-labelledby={headingId}>
+      <h2 id={headingId} className="py-h2">
+        {title}
       </h2>
       <ul className="py-lines">
         {invoice.lines.map((line) => {

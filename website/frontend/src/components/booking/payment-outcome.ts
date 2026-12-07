@@ -111,13 +111,19 @@ export function classify(
   };
 }
 
-/** The two ids must point at each other, else the URL was edited: treat as not found. */
+/** The booking and invoice must point at each other, else treat the return as not found. */
 export function matches(s: Snapshot, q: ReturnQuery): boolean {
+  const reservationInvoice =
+    s.reservation.invoice_id === q.invoiceId &&
+    (s.invoice.kind === undefined || s.invoice.kind === "RESERVATION");
+  const returnInvoice =
+    s.reservation.return_invoice_id === q.invoiceId &&
+    (s.invoice.kind === undefined || s.invoice.kind === "RETURN");
   return (
     s.reservation.id === q.reservationId &&
-    s.reservation.invoice_id === q.invoiceId &&
     s.invoice.invoice_id === q.invoiceId &&
-    s.invoice.reservation_id === q.reservationId
+    s.invoice.reservation_id === s.reservation.id &&
+    (reservationInvoice || returnInvoice)
   );
 }
 
