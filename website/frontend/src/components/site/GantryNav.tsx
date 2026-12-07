@@ -69,6 +69,13 @@ export function GantryNav() {
           );
         })}
       </ul>
+      <Link
+        className="gantry-login"
+        href="/login"
+        aria-current={pathname === "/login" ? "page" : undefined}
+      >
+        Log in
+      </Link>
     </nav>
   );
 }

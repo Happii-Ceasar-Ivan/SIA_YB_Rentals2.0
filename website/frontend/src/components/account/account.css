@@ -1,0 +1,312 @@
+.ac-page {
+  width: min(var(--container), 100%);
+  margin-inline: auto;
+  padding: var(--padt) var(--gut) var(--padb);
+}
+
+.ac-header {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: var(--s-4);
+  padding-bottom: var(--s-5);
+  border-bottom: 1px solid var(--control-edge);
+}
+
+.ac-header h1 {
+  margin: 0;
+  color: var(--ink);
+  font: 700 clamp(2rem, 1.4rem + 1.8vw, 3rem) / 1 var(--font-sign);
+  text-transform: uppercase;
+  text-wrap: balance;
+}
+
+.ac-back {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--target-min);
+  margin-top: var(--s-3);
+  color: var(--ink);
+  font: 600 var(--type-sign-label-size) / 1.2 var(--font-sign);
+  text-transform: uppercase;
+}
+
+.ac-groups,
+.ac-detail {
+  display: grid;
+  gap: var(--s-7);
+  margin-top: var(--s-6);
+}
+
+.ac-group h2,
+.ac-message h2 {
+  margin: 0 0 var(--s-3);
+  color: var(--ink);
+  font: 700 var(--type-title-size) / 1.1 var(--font-sign);
+  text-transform: uppercase;
+}
+
+.ac-empty,
+.ac-message {
+  margin: 0;
+  padding: var(--s-4);
+  border: 1px solid var(--control-edge);
+  background: var(--pylon-face);
+  color: var(--ink);
+  font-size: var(--type-body-app-size);
+}
+
+.ac-message p {
+  margin: 0 0 var(--s-4);
+}
+
+.ac-list {
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--hairline-light);
+  list-style: none;
+}
+
+.ac-row {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr) minmax(180px, auto);
+  align-items: center;
+  gap: var(--s-4);
+  padding: var(--s-4) 0;
+  border-bottom: 1px solid var(--hairline-light);
+}
+
+.ac-car {
+  width: 88px;
+  max-width: 100%;
+}
+
+.ac-row-main h3 {
+  margin: 0 0 var(--s-2);
+  color: var(--ink);
+  font: 600 var(--type-sign-label-size) / 1.2 var(--font-sign);
+  text-transform: uppercase;
+}
+
+.ac-row-main p,
+.ac-row-price {
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--type-body-app-size);
+  font-variant-numeric: tabular-nums;
+}
+
+.ac-row-branch {
+  margin-top: var(--s-1) !important;
+  color: var(--ink-muted) !important;
+  font-size: var(--type-small-size) !important;
+}
+
+.ac-row-side {
+  display: grid;
+  justify-items: end;
+  gap: var(--s-2);
+  text-align: right;
+}
+
+.ac-tag {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 3px var(--s-2);
+  border: 1px solid var(--control-edge);
+  border-radius: var(--r-tag);
+  color: var(--ink);
+  font: 600 0.9rem / 1.1 var(--font-sign);
+  text-transform: uppercase;
+}
+
+.ac-tag-confirmed,
+.ac-tag-active,
+.ac-tag-completed,
+.ac-tag-paid {
+  border-color: var(--lane-green);
+  background: var(--lane-green);
+  color: var(--white);
+}
+
+.ac-tag-cancelled,
+.ac-tag-void,
+.ac-tag-refunded {
+  background: var(--pylon-face-shade);
+}
+
+.ac-row-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--target-min);
+  color: var(--ink);
+  font: 600 var(--type-sign-label-size) / 1.2 var(--font-sign);
+  text-transform: uppercase;
+}
+
+.ac-status {
+  margin: 0;
+  padding: var(--s-3) var(--s-4);
+  border: 1px solid var(--control-edge);
+  background: var(--pylon-face);
+  color: var(--ink);
+  font: 600 var(--type-sign-label-size) / 1.2 var(--font-sign);
+  text-transform: uppercase;
+}
+
+.ac-detail-status {
+  display: grid;
+  gap: var(--s-2);
+}
+
+.ac-refresh-note {
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: var(--type-small-size);
+}
+
+.ac-invoice {
+  overflow: hidden;
+  border: 1px solid var(--seam);
+  border-radius: var(--r-panel);
+  background: var(--asphalt-panel);
+}
+
+.ac-invoice-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  padding: var(--s-4);
+  border-bottom: 1px solid var(--seam);
+}
+
+.ac-invoice-head h3 {
+  margin: 0;
+  color: var(--on-dark);
+  font: 600 var(--type-sign-label-size) / 1.2 var(--font-sign);
+  text-transform: uppercase;
+}
+
+.ac-invoice .py-bill {
+  border-radius: 0;
+}
+
+.ac-invoice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-3);
+  padding: 0 var(--s-4) var(--s-4);
+}
+
+.ac-invoice-actions .problem {
+  flex: 1 1 18rem;
+}
+
+.ac-primary:disabled {
+  border-color: var(--ink-muted);
+  background: var(--ink-muted);
+  cursor: wait;
+}
+
+.ac-refunds {
+  margin: 0;
+  padding: 0 var(--s-4) var(--s-4);
+  color: var(--on-dark);
+  list-style: none;
+}
+
+.ac-refunds li {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s-3);
+  padding-top: var(--s-2);
+  border-top: 1px solid var(--board-rule);
+  font-size: var(--type-body-app-size);
+}
+
+.ac-loading {
+  display: grid;
+  gap: var(--s-3);
+  margin-top: var(--s-6);
+}
+
+.ac-loading p {
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: var(--type-body-app-size);
+}
+
+.ac-loading span {
+  display: block;
+  height: 18px;
+  max-width: 680px;
+  background: var(--hairline-light);
+}
+
+.ac-primary,
+.ac-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--target-min);
+  padding: var(--s-2) var(--s-4);
+  border-radius: var(--r-control);
+  font: 700 var(--type-button-label-size) / 1.1 var(--font-sign);
+  text-align: center;
+  text-decoration: none;
+  text-transform: uppercase;
+}
+
+.ac-primary {
+  border: 1px solid var(--signal-red);
+  background: var(--signal-red);
+  color: var(--white);
+}
+
+.ac-primary:hover {
+  border-color: var(--signal-red-press);
+  background: var(--signal-red-press);
+}
+
+.ac-secondary {
+  border: 1px solid var(--ink);
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.ac-secondary:hover {
+  background: var(--pylon-face-shade);
+}
+
+.ac-primary:focus-visible,
+.ac-secondary:focus-visible,
+.ac-row-link:focus-visible,
+.ac-back:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+@media (max-width: 700px) {
+  .ac-header {
+    align-items: flex-start;
+  }
+
+  .ac-row {
+    grid-template-columns: 64px minmax(0, 1fr);
+    gap: var(--s-3);
+  }
+
+  .ac-car {
+    width: 60px;
+  }
+
+  .ac-row-side {
+    grid-column: 2;
+    justify-items: start;
+    text-align: left;
+  }
+}

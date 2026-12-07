@@ -2,23 +2,32 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import { ApiProblem } from "@/api";
+import { QRCodeSVG } from "qrcode.react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
+import { api, ApiProblem, type MfaEnrollOut, type Role } from "@/api";
 import { useSession } from "@/api/session/useSession";
 import { ProblemNotice } from "@/components/booking/ProblemNotice";
 import { Field } from "./Field";
-import { isBookingNext, nextOr, safeNext, withNext } from "./next-path";
+import { isBookingNext, safeNext, withNext } from "./next-path";
 import { commonNotice, type Notice } from "./problem-text";
 import { Busy, YouFrame } from "./YouFrame";
 
+const isStaffPath = (path: string) =>
+  /^\/staff(?:[/?#]|$)/.test(path);
+
 // Sign in (FR-AUTH-002). A wrong email or wrong password gets the same words, so the
-// page never says which one was wrong. If the server asks for a 6-digit code (a
-// customer with an authenticator), the code field appears and the same form is sent again.
+// page never says which one was wrong. Staff MFA setup lives only in this component's
+// memory: the QR is rendered locally from the server URI and never sent to another service.
 export function LoginScreen({ next: rawNext }: { next?: string }) {
   const router = useRouter();
-  const { status, signIn } = useSession();
+  const { status, user: sessionUser, signIn, completeMfaSetup } = useSession();
   const next = safeNext(rawNext);
-  const goTo = nextOr(rawNext, "/search");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [totp, setTotp] = useState("");
@@ -26,24 +35,63 @@ export function LoginScreen({ next: rawNext }: { next?: string }) {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [codeError, setCodeError] = useState<string>();
+  const [setupToken, setSetupToken] = useState<string | null>(null);
+  const [enrollment, setEnrollment] = useState<MfaEnrollOut | null>(null);
+  const [enrolling, setEnrolling] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [setupCode, setSetupCode] = useState("");
+  const [setupCodeError, setSetupCodeError] = useState<string>();
+  const [setupNotice, setSetupNotice] = useState<Notice | null>(null);
   const codeRef = useRef<HTMLInputElement>(null);
+  const setupCodeRef = useRef<HTMLInputElement>(null);
   const left = useRef(false);
 
-  const leave = () => {
-    if (left.current) return;
-    left.current = true;
-    router.replace(goTo);
-  };
+  const destinationFor = useCallback(
+    (role: Role) => {
+      if (role === "customer") {
+        return next && !isStaffPath(next) ? next : "/search";
+      }
+      return next && isStaffPath(next) ? next : "/staff";
+    },
+    [next],
+  );
+  const leave = useCallback(
+    (role: Role) => {
+      if (left.current) return;
+      left.current = true;
+      router.replace(destinationFor(role));
+    },
+    [destinationFor, router],
+  );
 
-  // Already signed in (for example Back to this page): go on to the next page.
+  // Already signed in (for example Back to this page): keep customers and staff in
+  // their own area even when the same login URL was used for both roles.
   useEffect(() => {
-    if (status === "authenticated") leave();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [status]);
+    if (status === "authenticated" && sessionUser)
+      leave(sessionUser.role);
+  }, [leave, sessionUser, status]);
 
   useEffect(() => {
     if (needCode) codeRef.current?.focus();
   }, [needCode]);
+
+  const enroll = async (token: string) => {
+    setEnrolling(true);
+    setSetupNotice(null);
+    try {
+      const result = await api.enrollMfa(token);
+      setEnrollment(result);
+    } catch (err) {
+      setSetupNotice(
+        commonNotice(err) ?? {
+          title: "We couldn't load authenticator setup.",
+          detail: "Try again. If it keeps happening, ask your administrator.",
+        },
+      );
+    } finally {
+      setEnrolling(false);
+    }
+  };
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -63,14 +111,12 @@ export function LoginScreen({ next: rawNext }: { next?: string }) {
         ...(needCode ? { totp: totp.trim() } : {}),
       });
       if (result.kind === "mfaSetupRequired") {
-        setNotice({
-          title: "Staff sign-in is not available here.",
-          detail: "Ask your administrator to help you set up sign-in.",
-        });
+        setSetupToken(result.setupToken);
         setBusy(false);
+        await enroll(result.setupToken);
         return;
       }
-      leave();
+      leave(result.user.role);
     } catch (err) {
       setBusy(false);
       if (err instanceof ApiProblem && err.status === 401) {
@@ -93,6 +139,117 @@ export function LoginScreen({ next: rawNext }: { next?: string }) {
         },
       );
     }
+  }
+
+  async function onSetupSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (confirming || !setupToken || !enrollment) return;
+    const code = setupCode.trim();
+    setSetupCode("");
+    setSetupNotice(null);
+    if (!/^\d{6}$/.test(code)) {
+      setSetupCodeError("Enter the 6-digit code from your authenticator app.");
+      setupCodeRef.current?.focus();
+      return;
+    }
+    setSetupCodeError(undefined);
+    setConfirming(true);
+    try {
+      const signedInUser = await completeMfaSetup(code, setupToken);
+      setEnrollment(null);
+      setSetupToken(null);
+      setSetupCode("");
+      leave(signedInUser.role);
+    } catch (err) {
+      setSetupCodeError(
+        err instanceof ApiProblem && err.status === 401
+          ? "That code isn't valid. Enter the current code from your authenticator app."
+          : undefined,
+      );
+      if (!(err instanceof ApiProblem && err.status === 401)) {
+        setSetupNotice(
+          commonNotice(err) ?? {
+            title: "We couldn't finish authenticator setup.",
+            detail:
+              "Try again with a current code from your authenticator app.",
+          },
+        );
+      }
+    } finally {
+      setConfirming(false);
+    }
+  }
+
+  if (setupToken) {
+    return (
+      <YouFrame booking={false} title="Set up staff sign-in">
+        <form
+          className="yu-form yu-mfa-setup"
+          aria-label="Set up staff sign-in"
+          onSubmit={onSetupSubmit}
+          noValidate
+        >
+          {setupNotice && (
+            <ProblemNotice title={setupNotice.title}>
+              {setupNotice.detail && <p>{setupNotice.detail}</p>}
+            </ProblemNotice>
+          )}
+          {enrolling ? (
+            <p role="status">Loading authenticator setup</p>
+          ) : enrollment ? (
+            <>
+              <p>
+                Scan this code with your authenticator app, then enter the
+                current 6-digit code.
+              </p>
+              <div className="yu-mfa-qr">
+                <QRCodeSVG
+                  value={enrollment.otpauth_uri}
+                  title="Authenticator setup QR code"
+                  size={224}
+                  includeMargin
+                />
+              </div>
+              <p className="yu-mfa-secret-label">Or enter this setup key</p>
+              <code className="yu-mfa-secret">{enrollment.secret}</code>
+              <Field
+                label="6-digit code"
+                name="setup-totp"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                maxLength={6}
+                hint="From your authenticator app."
+                error={setupCodeError}
+                inputRef={setupCodeRef}
+                value={setupCode}
+                onChange={(event) =>
+                  setSetupCode(
+                    event.target.value.replace(/\D/g, "").slice(0, 6),
+                  )
+                }
+              />
+              <button
+                type="submit"
+                className="yu-primary"
+                disabled={confirming}
+                aria-busy={confirming || undefined}
+              >
+                Confirm setup
+                {confirming && <Busy />}
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              className="yu-secondary"
+              onClick={() => void enroll(setupToken)}
+            >
+              Try again
+            </button>
+          )}
+        </form>
+      </YouFrame>
+    );
   }
 
   return (
@@ -140,7 +297,9 @@ export function LoginScreen({ next: rawNext }: { next?: string }) {
             error={codeError}
             inputRef={codeRef}
             value={totp}
-            onChange={(e) => setTotp(e.target.value)}
+            onChange={(e) =>
+              setTotp(e.target.value.replace(/\D/g, "").slice(0, 6))
+            }
           />
         )}
         <button

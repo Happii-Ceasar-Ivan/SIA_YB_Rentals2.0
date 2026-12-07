@@ -78,7 +78,7 @@ for (const variant of ["Later", "Upload now"] as const) {
     // You: sign up from the vehicle page (the review page is the next stop)
     await page.getByRole("link", { name: "create an account" }).click();
     steps.clicks++;
-    const email = `first.${variant === "Later" ? "later" : "now"}.${Date.now()}@example.test`;
+    const email = `first.${variant === "Later" ? "later" : "now"}.${Date.now()}@example.com`;
     await page.getByLabel("Full name").fill("Nina Dela Cruz");
     await page.getByLabel("Email").fill(email);
     await page.getByLabel("Mobile number").fill("09171234567");

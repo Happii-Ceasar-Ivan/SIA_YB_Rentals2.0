@@ -90,6 +90,42 @@
   font-size: var(--type-body-app-size);
 }
 
+/* First-login staff authenticator setup. The QR is generated in this browser. */
+.yu-mfa-setup > p {
+  margin: 0;
+}
+.yu-mfa-qr {
+  justify-self: start;
+  padding: var(--s-3);
+  background: var(--white);
+  border: 1px solid var(--hairline-light);
+  border-radius: var(--r-control);
+}
+.yu-mfa-qr svg {
+  display: block;
+  max-width: min(224px, 100%);
+  height: auto;
+}
+.yu-mfa-secret-label {
+  margin: 0;
+  font: 600 var(--type-field-label-size) / 1.2 var(--font-sign);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+}
+.yu-mfa-secret {
+  padding: var(--s-3);
+  background: var(--white);
+  border: 1px solid var(--hairline-light);
+  border-radius: var(--r-control);
+  color: var(--ink);
+  font:
+    600 var(--type-body-app-size) / 1.5 ui-monospace,
+    monospace;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
 /* privacy consent */
 .yu-consent {
   display: grid;

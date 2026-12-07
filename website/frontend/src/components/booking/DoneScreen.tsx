@@ -70,9 +70,9 @@ export function DoneScreen({
               be incomplete or belong to another account.
             </p>
             <div className="pr-actions">
-              <a className="pr-secondary" href="/account/bookings">
+              <Link className="pr-secondary" href="/account/bookings">
                 My bookings
-              </a>
+              </Link>
               <Link className="pr-secondary" href="/search">
                 Search for a car
               </Link>
@@ -132,9 +132,9 @@ export function DoneScreen({
               </div>
               <TripPanel reservation={reservation} showRef />
               <div className="pr-actions">
-                <a className="pr-primary" href="/account/bookings">
+                <Link className="pr-primary" href="/account/bookings">
                   My bookings
-                </a>
+                </Link>
                 <Link className="pr-secondary" href="/search">
                   Search for another car
                 </Link>
