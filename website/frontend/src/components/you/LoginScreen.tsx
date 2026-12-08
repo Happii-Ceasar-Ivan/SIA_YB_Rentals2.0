@@ -286,6 +286,7 @@ export function LoginScreen({ next: rawNext }: { next?: string }) {
           value={password}
           onChange={(e) => setPassword(e.target.value)}
         />
+        {!needCode && <p className="yu-alt"><Link href="/reset-password">Forgot your password?</Link></p>}
         {needCode && (
           <Field
             label="6-digit code"
