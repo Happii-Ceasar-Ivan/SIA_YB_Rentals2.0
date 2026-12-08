@@ -44,15 +44,15 @@ test("wrong password gives one plain message", async ({ page }) => {
 test("staff asked for a code: the field appears, then they sign in", async ({
   page,
 }) => {
-  await page.goto("/login?next=/staff");
+  await page.goto("/login?next=/desk");
   await signIn(page, "carla.santos@example.test");
   const code = page.getByLabel("6-digit code");
   await expect(code).toBeFocused();
   await code.fill(TOTP);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page).toHaveURL(/\/staff$/);
+  await expect(page).toHaveURL(/\/desk$/);
   await expect(
-    page.getByRole("heading", { level: 1, name: "Staff workspace" }),
+    page.getByRole("heading", { level: 1, name: "Today at QC" }),
   ).toBeVisible();
 });
 
@@ -70,9 +70,9 @@ test("first-time staff sign-in enrolls MFA locally, then opens the staff shell",
   await expect(page.getByText("MOCKSECRETBASE32")).toBeVisible();
   await page.getByLabel("6-digit code").fill(TOTP);
   await page.getByRole("button", { name: "Confirm setup" }).click();
-  await expect(page).toHaveURL(/\/staff$/);
+  await expect(page).toHaveURL(/\/desk$/);
   await expect(
-    page.getByRole("heading", { level: 1, name: "Staff workspace" }),
+    page.getByRole("heading", { level: 1, name: "Today at QC" }),
   ).toBeVisible();
 });
 

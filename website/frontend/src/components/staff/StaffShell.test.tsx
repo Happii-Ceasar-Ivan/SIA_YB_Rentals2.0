@@ -7,10 +7,12 @@ const h = vi.hoisted(() => ({
   status: "authenticated",
   role: "branch_staff",
   signOut: vi.fn(),
+  pathname: "/desk",
 }));
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: h.replace }),
+  usePathname: () => h.pathname,
 }));
 vi.mock("@/api/session/useSession", () => ({
   useSession: () => ({
@@ -24,6 +26,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   h.status = "authenticated";
   h.role = "branch_staff";
+  h.pathname = "/desk";
 });
 
 describe("StaffShell", () => {
@@ -34,15 +37,53 @@ describe("StaffShell", () => {
       </StaffShell>,
     );
     expect(screen.getByRole("navigation", { name: "Staff" })).toBeVisible();
-    expect(screen.getByRole("link", { name: "Staff home" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Today" })).toHaveAttribute(
       "href",
-      "/staff",
+      "/desk",
     );
     expect(screen.getByText("Carla Santos")).toBeVisible();
     expect(
       screen.getByRole("heading", { name: "Staff workspace" }),
     ).toBeVisible();
     expect(h.replace).not.toHaveBeenCalled();
+  });
+
+  it("marks the current desk route and offers the licence queue", () => {
+    h.pathname = "/desk";
+    render(
+      <StaffShell nextPath="/desk" branchOnly>
+        <h1>Today</h1>
+      </StaffShell>,
+    );
+    expect(screen.getByRole("link", { name: "Today" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    expect(screen.getByRole("link", { name: "Licence queue" })).toHaveAttribute(
+      "href",
+      "/desk/licences",
+    );
+  });
+
+  it("returns a signed-out visitor to the requested desk path after login", () => {
+    h.status = "anonymous";
+    render(
+      <StaffShell nextPath="/desk" branchOnly>
+        <h1>Today</h1>
+      </StaffShell>,
+    );
+    expect(h.replace).toHaveBeenCalledWith("/login?next=%2Fdesk");
+  });
+
+  it("redirects admins away from the branch-only desk routes", () => {
+    h.role = "fleet_admin";
+    render(
+      <StaffShell nextPath="/desk" branchOnly>
+        <h1>Today</h1>
+      </StaffShell>,
+    );
+    expect(h.replace).toHaveBeenCalledWith("/staff");
+    expect(screen.queryByRole("heading", { name: "Today" })).toBeNull();
   });
 
   it("redirects a customer away from staff pages", async () => {
@@ -115,6 +156,9 @@ describe("StaffShell", () => {
     fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
 
     await waitFor(() => expect(h.signOut).toHaveBeenCalledOnce());
+    expect(screen.getByRole("button", { name: "Signing out…" })).toHaveClass(
+      "staff-signout",
+    );
     expect(h.replace).toHaveBeenCalledWith("/login");
   });
 });

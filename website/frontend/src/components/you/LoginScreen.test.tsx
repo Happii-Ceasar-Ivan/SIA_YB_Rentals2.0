@@ -116,7 +116,7 @@ describe("LoginScreen", () => {
       password: "secret-pass",
       totp: "123456",
     });
-    expect(h.replace).toHaveBeenCalledWith("/staff");
+    expect(h.replace).toHaveBeenCalledWith("/desk");
   });
 
   it("enrolls a first-time staff sign-in with an in-memory QR and code", async () => {
@@ -148,7 +148,7 @@ describe("LoginScreen", () => {
     await user.type(code, "123456");
     await user.click(screen.getByRole("button", { name: "Confirm setup" }));
     expect(h.completeMfaSetup).toHaveBeenCalledWith("123456", "setup-only");
-    expect(h.replace).toHaveBeenCalledWith("/staff");
+    expect(h.replace).toHaveBeenCalledWith("/desk");
     expect(screen.queryByText("ABC123")).toBeNull();
     expect(storageWrite).not.toHaveBeenCalled();
     const loggedText = JSON.stringify(

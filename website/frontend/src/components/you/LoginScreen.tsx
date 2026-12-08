@@ -18,8 +18,7 @@ import { isBookingNext, safeNext, withNext } from "./next-path";
 import { commonNotice, type Notice } from "./problem-text";
 import { Busy, YouFrame } from "./YouFrame";
 
-const isStaffPath = (path: string) =>
-  /^\/staff(?:[/?#]|$)/.test(path);
+const isStaffPath = (path: string) => /^\/(?:staff|desk)(?:[/?#]|$)/.test(path);
 
 // Sign in (FR-AUTH-002). A wrong email or wrong password gets the same words, so the
 // page never says which one was wrong. Staff MFA setup lives only in this component's
@@ -51,7 +50,8 @@ export function LoginScreen({ next: rawNext }: { next?: string }) {
       if (role === "customer") {
         return next && !isStaffPath(next) ? next : "/search";
       }
-      return next && isStaffPath(next) ? next : "/staff";
+      if (next && isStaffPath(next)) return next;
+      return role === "branch_staff" ? "/desk" : "/staff";
     },
     [next],
   );
@@ -67,8 +67,7 @@ export function LoginScreen({ next: rawNext }: { next?: string }) {
   // Already signed in (for example Back to this page): keep customers and staff in
   // their own area even when the same login URL was used for both roles.
   useEffect(() => {
-    if (status === "authenticated" && sessionUser)
-      leave(sessionUser.role);
+    if (status === "authenticated" && sessionUser) leave(sessionUser.role);
   }, [leave, sessionUser, status]);
 
   useEffect(() => {
@@ -286,7 +285,11 @@ export function LoginScreen({ next: rawNext }: { next?: string }) {
           value={password}
           onChange={(e) => setPassword(e.target.value)}
         />
-        {!needCode && <p className="yu-alt"><Link href="/reset-password">Forgot your password?</Link></p>}
+        {!needCode && (
+          <p className="yu-alt">
+            <Link href="/reset-password">Forgot your password?</Link>
+          </p>
+        )}
         {needCode && (
           <Field
             label="6-digit code"
