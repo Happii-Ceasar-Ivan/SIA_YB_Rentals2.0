@@ -162,10 +162,17 @@ export interface LicenceCreateRequest {
   number: string;
   expiry: string; // YYYY-MM-DD
   image_key: string;
+  branch?: BranchCode;
 }
 export interface LicenceVerifyRequest {
   decision: "VERIFIED" | "REJECTED";
   reason?: string | null;
+}
+export interface LicenceQueueQuery {
+  status?: LicenceStatus;
+  branch?: BranchCode;
+  limit?: number;
+  offset?: number;
 }
 
 export interface VehiclesQuery {
@@ -289,6 +296,8 @@ export type {
   SignupResponse,
   PresignedUrl,
   Licence,
+  LicenceQueuePage,
+  LicenceQueueItem,
   LicenceCreated,
   LicenceVerified,
   RentalSummary,

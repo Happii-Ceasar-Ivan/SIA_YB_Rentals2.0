@@ -637,6 +637,7 @@ export const handlers: Record<string, Handler> = {
         number: z.string().min(5),
         expiry: calendarDate,
         image_key: z.string().min(1),
+        branch: z.enum(BRANCH_CODES).optional(),
       }),
       ctx.body,
     );
@@ -653,8 +654,68 @@ export const handlers: Record<string, Handler> = {
       number: b.number,
       created_at: toIso(ctx.state.now()),
       verified_at: null,
+      branch: b.branch ?? null,
     };
     return ok({ id, status: "PENDING" }, 201);
+  },
+
+  "GET /licences": (ctx) => {
+    const viewer = requireUser(
+      ctx,
+      "branch_staff",
+      "fleet_admin",
+      "owner_admin",
+    );
+    const query = parse(
+      z.object({
+        status: z.enum(["PENDING", "VERIFIED", "REJECTED"]).default("PENDING"),
+        branch: z.enum(BRANCH_CODES).optional(),
+        limit: z.coerce.number().int().min(1).max(100).default(50),
+        offset: z.coerce.number().int().min(0).max(10000).default(0),
+      }),
+      ctx.query,
+    );
+    if (
+      viewer.roles.includes("branch_staff") &&
+      query.branch &&
+      query.branch !== viewer.branch
+    ) {
+      throw new Fail(403, "Forbidden");
+    }
+    const rows = ctx.state.users
+      .filter((candidate) => candidate.licence && candidate.licenceInfo)
+      .filter((candidate) => candidate.licence?.status === query.status)
+      .filter((candidate) => {
+        if (!viewer.roles.includes("branch_staff")) return true;
+        const licenceBranch = candidate.licenceInfo?.branch ?? null;
+        return licenceBranch === null || licenceBranch === viewer.branch;
+      })
+      .filter((candidate) => {
+        if (!query.branch) return true;
+        const licenceBranch = candidate.licenceInfo?.branch ?? null;
+        return licenceBranch === null || licenceBranch === query.branch;
+      })
+      .sort((a, b) =>
+        (a.licenceInfo?.created_at ?? "").localeCompare(
+          b.licenceInfo?.created_at ?? "",
+        ),
+      );
+    return ok({
+      items: rows
+        .slice(query.offset, query.offset + query.limit)
+        .map((candidate) => ({
+          id: candidate.licence!.id,
+          customer_name: candidate.name || null,
+          submitted_at: candidate.licenceInfo!.created_at,
+          expiry: candidate.licence!.expiry,
+          status: candidate.licence!.status,
+          branch: candidate.licenceInfo!.branch ?? null,
+          number_masked: `****${candidate.licenceInfo!.number.slice(-4)}`,
+        })),
+      total: rows.length,
+      limit: query.limit,
+      offset: query.offset,
+    });
   },
 
   "GET /licences/{id}": (ctx) => {
@@ -697,6 +758,9 @@ export const handlers: Record<string, Handler> = {
     );
     const owner = ctx.state.users.find((x) => x.licence?.id === ctx.params.id);
     if (!owner?.licence) throw new Fail(404, "Licence not found");
+    if (owner.licence.status !== "PENDING") {
+      throw new Fail(409, "Licence already decided");
+    }
     if (b.decision === "REJECTED" && !b.reason) {
       throw fieldError(
         "Give a reason when rejecting.",

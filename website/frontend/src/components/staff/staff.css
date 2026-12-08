@@ -47,8 +47,14 @@
 
 .staff-signout {
   border: 0;
-  background: transparent;
+  border-radius: var(--r-control);
+  background: var(--signal-red);
+  color: var(--white);
   cursor: pointer;
+}
+
+.staff-signout:hover:not(:disabled) {
+  background: var(--signal-red-press);
 }
 
 .staff-signout:disabled {

@@ -162,6 +162,7 @@ export interface MockUser {
     number: string;
     created_at: string;
     verified_at: string | null;
+    branch?: BranchCode | null;
   } | null;
 }
 

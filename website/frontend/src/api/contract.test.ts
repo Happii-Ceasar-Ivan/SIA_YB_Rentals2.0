@@ -230,6 +230,9 @@ beforeAll(async () => {
     ).id;
   });
   as("u-staff-1");
+  await step("licences", () =>
+    api.licences({ status: "PENDING", branch: "MKT" }),
+  );
   await step("getLicence", () => api.getLicence(licenceId));
   await step("verifyLicence", () =>
     api.verifyLicence(licenceId, { decision: "VERIFIED" }),

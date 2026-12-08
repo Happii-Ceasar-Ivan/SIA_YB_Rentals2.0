@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import type { Role } from "@/api";
 import { useSession } from "@/api/session/useSession";
@@ -13,20 +13,32 @@ const STAFF_ROLES: readonly Role[] = [
   "it_admin",
 ] as const;
 
-export function StaffShell({ children }: { children: React.ReactNode }) {
+export function StaffShell({
+  children,
+  nextPath = "/staff",
+  branchOnly = false,
+}: {
+  children: React.ReactNode;
+  nextPath?: string;
+  branchOnly?: boolean;
+}) {
   const router = useRouter();
+  const pathname = usePathname();
   const { status, user, signOut } = useSession();
   const [signingOut, setSigningOut] = useState(false);
   const isStaff = user !== null && STAFF_ROLES.includes(user.role);
+  const branchDenied = branchOnly && user?.role !== "branch_staff";
 
   useEffect(() => {
     if (status === "anonymous" && !signingOut)
-      router.replace("/login?next=%2Fstaff");
+      router.replace(`/login?next=${encodeURIComponent(nextPath)}`);
     else if (status === "authenticated" && user?.role === "customer")
       router.replace("/account/bookings");
-  }, [router, signingOut, status, user?.role]);
+    else if (status === "authenticated" && branchDenied)
+      router.replace("/staff");
+  }, [branchDenied, nextPath, router, signingOut, status, user?.role]);
 
-  if (status !== "authenticated" || !isStaff) {
+  if (status !== "authenticated" || !isStaff || branchDenied) {
     return (
       <p className="staff-check" role="status">
         Checking staff access
@@ -48,13 +60,44 @@ export function StaffShell({ children }: { children: React.ReactNode }) {
   return (
     <div className="staff-shell">
       <header className="staff-header">
-        <Link className="staff-brand" href="/staff">
+        <Link
+          className="staff-brand"
+          href={user.role === "branch_staff" ? "/desk" : "/staff"}
+        >
           YB Rental <span>Staff</span>
         </Link>
         <nav aria-label="Staff">
-          <Link aria-current="page" href="/staff">
-            Staff home
-          </Link>
+          {user.role === "branch_staff" ? (
+            <>
+              <Link
+                aria-current={
+                  pathname === "/desk" ||
+                  pathname.startsWith("/desk/release/") ||
+                  pathname.startsWith("/desk/return/")
+                    ? "page"
+                    : undefined
+                }
+                href="/desk"
+              >
+                Today
+              </Link>
+              <Link
+                aria-current={
+                  pathname.startsWith("/desk/licences") ? "page" : undefined
+                }
+                href="/desk/licences"
+              >
+                Licence queue
+              </Link>
+            </>
+          ) : (
+            <Link
+              aria-current={pathname === "/staff" ? "page" : undefined}
+              href="/staff"
+            >
+              Staff home
+            </Link>
+          )}
           <button
             className="staff-signout"
             disabled={signingOut}

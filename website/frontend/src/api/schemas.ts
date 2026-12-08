@@ -357,6 +357,24 @@ export const LicenceSchema = z.object({
 });
 export type Licence = z.infer<typeof LicenceSchema>;
 
+export const LicenceQueueItemSchema = z.object({
+  id: z.string(),
+  customer_name: z.string().nullable(),
+  submitted_at: iso,
+  expiry: z.string(),
+  status: z.enum(LICENCE_STATUSES),
+  branch: branchCode.nullable(),
+  number_masked: z.string(),
+});
+export const LicenceQueuePageSchema = z.object({
+  items: z.array(LicenceQueueItemSchema),
+  total: z.number(),
+  limit: z.number(),
+  offset: z.number(),
+});
+export type LicenceQueuePage = z.infer<typeof LicenceQueuePageSchema>;
+export type LicenceQueueItem = z.infer<typeof LicenceQueueItemSchema>;
+
 // ---- Rentals, desk board, maintenance (B4) ----
 // The spec gives these schemas no `required` list: every field is optional (A-44).
 

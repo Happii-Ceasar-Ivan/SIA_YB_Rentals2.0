@@ -14,6 +14,7 @@ import {
   FleetStatusSchema,
   InvoiceSchema,
   LicenceCreatedSchema,
+  LicenceQueuePageSchema,
   LicenceSchema,
   LicenceVerifiedSchema,
   LoginResponseSchema,
@@ -39,7 +40,8 @@ import {
 } from "../schemas";
 
 export type EndpointStatus = "LIVE" | "DRAFT";
-export type EndpointSource = "B0 gateway" | "B1" | "B2" | "B3" | "B4" | "B5";
+export type EndpointSource =
+  "B0 gateway" | "B1" | "B2" | "B3" | "B4" | "B5" | "B6";
 
 export interface EndpointRow {
   /** Name of the client function that calls this endpoint. */
@@ -154,6 +156,15 @@ export const ENDPOINTS: readonly EndpointRow[] = [
     "B1",
     201,
     LicenceCreatedSchema,
+  ),
+  row(
+    "licences",
+    "GET",
+    "/licences",
+    "LIVE",
+    "B6",
+    200,
+    LicenceQueuePageSchema,
   ),
   row("getLicence", "GET", "/licences/{id}", "LIVE", "B1", 200, LicenceSchema),
   row(

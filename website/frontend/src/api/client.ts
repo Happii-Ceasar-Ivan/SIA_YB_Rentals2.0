@@ -22,6 +22,8 @@ import type {
   FleetStatus,
   Invoice,
   Licence,
+  LicenceQueuePage,
+  LicenceQueueQuery,
   LicenceCreateRequest,
   LicenceCreated,
   LicenceVerified,
@@ -277,6 +279,8 @@ export function createApiClient({
       call<PresignedUrl>("presignUpload", { body }),
     submitLicence: (body: LicenceCreateRequest) =>
       call<LicenceCreated>("submitLicence", { body }),
+    licences: (query: LicenceQueueQuery = {}) =>
+      call<LicenceQueuePage>("licences", { query: q(query) }),
     getLicence: (id: string) => call<Licence>("getLicence", { params: { id } }),
     verifyLicence: (id: string, body: LicenceVerifyRequest) =>
       call<LicenceVerified>("verifyLicence", { params: { id }, body }),
