@@ -13,6 +13,24 @@
   border-bottom: 1px solid var(--control-edge);
 }
 
+.ac-nav { display: flex; flex-wrap: wrap; gap: var(--s-3); }
+.ac-nav a { display: inline-flex; align-items: center; min-height: var(--target-min); color: var(--ink); font: 600 var(--type-sign-label-size) / 1.2 var(--font-sign); text-transform: uppercase; }
+.ac-nav a:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 2px; }
+
+.ac-profile { display: grid; gap: var(--s-6); margin-top: var(--s-6); }
+.ac-profile > section, .ac-licence-form, .ac-booking-actions { display: grid; justify-items: start; gap: var(--s-3); padding: var(--s-4); border: 1px solid var(--control-edge); background: var(--pylon-face); }
+.ac-profile h2, .ac-booking-actions h2 { margin: 0; color: var(--ink); font: 600 var(--type-title-size) / 1.15 var(--font-sign); text-transform: uppercase; }
+.ac-profile p, .ac-booking-actions p { margin: 0; color: var(--ink); font-size: var(--type-body-app-size); }
+.ac-profile dl { display: grid; gap: var(--s-2); width: 100%; margin: 0; }
+.ac-profile dl > div { display: grid; grid-template-columns: minmax(7rem, 0.3fr) minmax(0, 1fr); gap: var(--s-3); padding-bottom: var(--s-2); border-bottom: 1px solid var(--hairline-light); }
+.ac-profile dt { color: var(--ink-muted); font-weight: 600; }
+.ac-profile dd { margin: 0; overflow-wrap: anywhere; }
+.ac-licence-form { width: min(100%, 38rem); }
+.ac-licence-form .yu-field { width: 100%; }
+.ac-booking-actions { align-items: start; }
+.ac-booking-actions .yu-field { width: min(100%, 24rem); }
+.ac-action-notice { margin: 0; padding: var(--s-3) var(--s-4); border: 1px solid var(--lane-green); background: var(--pylon-face); color: var(--ink); }
+
 .ac-header h1 {
   margin: 0;
   color: var(--ink);
@@ -205,7 +223,7 @@
   flex: 1 1 18rem;
 }
 
-.ac-primary:disabled {
+.ac-primary:disabled, .ac-secondary:disabled {
   border-color: var(--ink-muted);
   background: var(--ink-muted);
   cursor: wait;
@@ -285,7 +303,8 @@
 .ac-primary:focus-visible,
 .ac-secondary:focus-visible,
 .ac-row-link:focus-visible,
-.ac-back:focus-visible {
+.ac-back:focus-visible,
+.ac-nav a:focus-visible {
   outline: 3px solid var(--focus-ring);
   outline-offset: 2px;
 }

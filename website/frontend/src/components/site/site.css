@@ -112,6 +112,23 @@
 .gantry-login:hover {
   background: var(--signal-red-press);
 }
+.gantry-logout,
+.gantry-session-status {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--target-min);
+  padding-inline: var(--s-3);
+  color: var(--on-dark);
+  background: transparent;
+  border: 1px solid var(--on-dark-muted);
+  border-radius: var(--r-control);
+  font: 600 var(--type-sign-label-size) / 1.1 var(--font-sign);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.gantry-logout { cursor: pointer; }
+.gantry-logout:hover { border-color: var(--on-dark); }
+.gantry-session-error { display: inline-flex; align-items: center; gap: var(--s-2); color: var(--on-dark); font-size: var(--type-small-size); }
 .gantry-login:focus-visible {
   outline: 3px solid var(--focus-ring);
   outline-offset: 2px;

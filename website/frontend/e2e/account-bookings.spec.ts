@@ -60,3 +60,14 @@ test("My bookings shows a booking and refreshes its status live", async ({
     timeout: 10_000,
   });
 });
+
+test("a customer can cancel a pending booking and sees the server fee status", async ({ page }) => {
+  const booking = await createPendingBooking(page);
+  await page.goto(`/account/bookings/${booking.reservation_id}`);
+  await expect(page.getByText("Status: Pending payment.")).toBeVisible();
+  await page.getByRole("button", { name: "Cancel booking" }).click();
+  await page.getByRole("button", { name: "Confirm cancellation" }).click();
+  await expect(page.getByText(/booking cancelled\. cancellation fee: php 0 \(open\)/i)).toBeVisible();
+  await expect(page.getByText("Booking status updated: Cancelled.")).toBeVisible();
+  await expect(page.getByText("Void", { exact: true })).toBeVisible();
+});
