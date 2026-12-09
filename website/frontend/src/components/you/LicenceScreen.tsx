@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, ApiProblem, SessionExpiredError, type Me } from "@/api";
 import { ProblemNotice } from "@/components/booking/ProblemNotice";
+import { DateTimePicker } from "@/components/search/DateTimePicker";
 import { Field } from "./Field";
 import {
   checkLicenceFile,
@@ -43,6 +44,7 @@ export function LicenceScreen({ next: rawNext }: { next?: string }) {
   const [sent, setSent] = useState<Pick<Licence, "status"> | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const formEl = useRef<HTMLFormElement>(null);
+  const expiryRef = useRef<HTMLButtonElement>(null);
   // A photo that already reached storage is not sent twice if only POST /licences failed.
   const stored = useRef<{ file: File; key: string } | null>(null);
 
@@ -111,6 +113,7 @@ export function LicenceScreen({ next: rawNext }: { next?: string }) {
   function focusFirst(found: Errors) {
     const first = (["file", "number", "expiry"] as const).find((k) => found[k]);
     if (first === "file") fileRef.current?.focus();
+    else if (first === "expiry") expiryRef.current?.focus();
     else if (first)
       formEl.current?.querySelector<HTMLElement>(`[name="${first}"]`)?.focus();
   }
@@ -267,16 +270,19 @@ export function LicenceScreen({ next: rawNext }: { next?: string }) {
             value={number}
             onChange={(e) => setNumber(e.target.value)}
           />
-          <Field
-            label="Expiry date"
-            name="expiry"
-            type="date"
-            autoComplete="off"
-            required
-            error={errors.expiry}
-            value={expiry}
-            onChange={(e) => setExpiry(e.target.value)}
-          />
+          <div className="yu-field">
+            <DateTimePicker
+              id="licence-expiry"
+              name="expiry"
+              mode="date"
+              label="Expiry date"
+              triggerRef={expiryRef}
+              invalid={!!errors.expiry}
+              error={errors.expiry}
+              value={expiry}
+              onChange={setExpiry}
+            />
+          </div>
           <div className="yu-actions">
             <button
               type="submit"

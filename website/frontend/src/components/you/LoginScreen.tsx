@@ -18,7 +18,8 @@ import { isBookingNext, safeNext, withNext } from "./next-path";
 import { commonNotice, type Notice } from "./problem-text";
 import { Busy, YouFrame } from "./YouFrame";
 
-const isStaffPath = (path: string) => /^\/(?:staff|desk)(?:[/?#]|$)/.test(path);
+const isStaffPath = (path: string) =>
+  /^\/(?:staff|desk|fleet-ops|exec|admin)(?:[/?#]|$)/.test(path);
 
 // Sign in (FR-AUTH-002). A wrong email or wrong password gets the same words, so the
 // page never says which one was wrong. Staff MFA setup lives only in this component's

@@ -144,3 +144,11 @@ export function followReturn(start: string, end: string): string {
 }
 
 export const isLocal = (v: string) => /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(v);
+
+export const isYmd = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v);
+
+/** "2031-05-01" -> "1 May 2031" (the trigger text of a date-only picker). */
+export function dateTriggerLabel(date: string): string {
+  const { y, m, d } = parseYmd(date);
+  return `${d} ${MONTH_NAMES[m].slice(0, 3)} ${y}`;
+}

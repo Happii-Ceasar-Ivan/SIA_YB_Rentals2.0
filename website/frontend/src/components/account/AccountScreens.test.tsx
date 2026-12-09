@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, ApiProblem } from "@/api";
 import { invoice, reservation } from "@/components/booking/test-fixtures";
+import { pickDate, pickDateTime } from "@/test/pick-datetime";
 import { AccountProfileScreen, BookingDetailScreen, BookingsScreen, LicenceAccountScreen } from "./AccountScreens";
 
 const h = vi.hoisted(() => ({
@@ -48,7 +49,7 @@ describe("account booking screens", () => {
     await screen.findByText(/reason: photo is unclear/i);
     await user.upload(screen.getByLabelText(/photo of the licence/i), new File(["image"], "licence.jpg", { type: "image/jpeg" }));
     await user.type(screen.getByLabelText("Licence number"), "D01-23-000777");
-    await user.type(screen.getByLabelText("Expiry date"), "2031-01-01");
+    await pickDate(user, "Expiry date", "2031-01-01");
     await user.click(screen.getByRole("button", { name: /upload licence/i }));
     expect(await screen.findByText(/pending review/i)).toBeInTheDocument();
     expect(api.submitLicence).toHaveBeenCalledWith({ number: "D01-23-000777", expiry: "2031-01-01", image_key: "licence/mock-key" });
@@ -81,7 +82,7 @@ describe("account booking screens", () => {
     await screen.findByText(/status: not uploaded/i);
     await user.upload(screen.getByLabelText(/photo of the licence/i), new File(["image"], "licence.jpg", { type: "image/jpeg" }));
     await user.type(screen.getByLabelText("Licence number"), "D01-23-000777");
-    await user.type(screen.getByLabelText("Expiry date"), "2031-01-01");
+    await pickDate(user, "Expiry date", "2031-01-01");
     await user.click(screen.getByRole("button", { name: /upload licence/i }));
     expect(await screen.findByText(/check the number, expiry date and image/i)).toBeInTheDocument();
   });
@@ -100,18 +101,15 @@ describe("account booking screens", () => {
     });
     render(<BookingDetailScreen id={booking.id} />);
     await screen.findByText("Status: Confirmed.");
-    await user.type(
-      screen.getByLabelText("New return date and time"),
-      "2027-01-22T09:00",
-    );
+    await pickDateTime(user, "New return date and time", "2030-06-15T09:00");
     await user.click(screen.getByRole("button", { name: "Request extension" }));
     expect(
       await screen.findByText(/extension charge: php 0 \(open\)/i),
     ).toBeInTheDocument();
     expect(api.extendReservation).toHaveBeenCalledWith(booking.id, {
-      new_end: new Date("2027-01-22T09:00").toISOString(),
+      new_end: new Date("2030-06-15T09:00").toISOString(),
     });
-  });
+  }, 30000);
 
   it("shows a customer sign-out action on the account page", async () => {
     const signOut = vi.fn().mockResolvedValue(undefined);

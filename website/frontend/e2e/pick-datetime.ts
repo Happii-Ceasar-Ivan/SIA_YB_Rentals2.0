@@ -57,3 +57,29 @@ export async function pickDateTime(
   await dialog.getByRole("button", { name: "Done" }).click();
   await expect(dialog).toBeHidden();
 }
+
+/** Open the date-only picker named `label`, jump to the year, click the day (it closes itself). */
+export async function pickDate(
+  page: Page,
+  label: string,
+  date: string, // "YYYY-MM-DD"
+) {
+  const [y, m] = date.split("-").map(Number);
+  const dialog = page.getByRole("dialog");
+  await expect(async () => {
+    if (!(await dialog.isVisible())) await pickerButton(page, label).click();
+    await expect(dialog).toBeVisible({ timeout: 500 });
+  }).toPass();
+  await dialog.getByLabel("Year").selectOption(String(y));
+  const heading = dialog.getByText(`${MONTHS[m - 1]} ${y}`, { exact: true });
+  for (let i = 0; i < 12 && !(await heading.isVisible()); i++) {
+    // The year jump keeps the month on screen, so walk to the wanted month.
+    const shown = (await dialog.locator(".dtp-month").textContent()) ?? "";
+    const back = MONTHS.indexOf(shown.split(" ")[0]) > m - 1;
+    await dialog
+      .getByRole("button", { name: back ? "Previous month" : "Next month" })
+      .click();
+  }
+  await dialog.getByRole("button", { name: dayName(date) }).click();
+  await expect(dialog).toBeHidden();
+}

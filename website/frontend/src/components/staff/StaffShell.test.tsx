@@ -162,3 +162,119 @@ describe("StaffShell", () => {
     expect(h.replace).toHaveBeenCalledWith("/login");
   });
 });
+
+describe("StaffShell roles and navigation", () => {
+  it("shows the fleet admin links and marks Vehicles current on a nested route", () => {
+    h.role = "fleet_admin";
+    h.pathname = "/fleet-ops/vehicles/3/maintenance";
+    render(
+      <StaffShell nextPath="/fleet-ops/vehicles" roles={["fleet_admin"]}>
+        <h1>Vehicles</h1>
+      </StaffShell>,
+    );
+    expect(screen.getByRole("link", { name: "Vehicles" })).toHaveAttribute(
+      "href",
+      "/fleet-ops/vehicles",
+    );
+    expect(screen.getByRole("link", { name: "Vehicles" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    expect(screen.getByRole("link", { name: "PMS" })).toHaveAttribute(
+      "href",
+      "/fleet-ops/pms",
+    );
+    expect(screen.getByRole("link", { name: "PMS" })).not.toHaveAttribute(
+      "aria-current",
+    );
+    expect(screen.getByRole("link", { name: "Damage" })).toHaveAttribute(
+      "href",
+      "/fleet-ops/damage",
+    );
+    expect(h.replace).not.toHaveBeenCalled();
+  });
+
+  it.each(["branch_staff", "owner_admin", "it_admin"])(
+    "sends %s away from a fleet admin area",
+    (role) => {
+      h.role = role;
+      render(
+        <StaffShell nextPath="/fleet-ops/vehicles" roles={["fleet_admin"]}>
+          <h1>Vehicles</h1>
+        </StaffShell>,
+      );
+      expect(h.replace).toHaveBeenCalledWith("/staff");
+      expect(screen.queryByRole("heading", { name: "Vehicles" })).toBeNull();
+    },
+  );
+
+  it("gives the owner and the IT admin their own navigation", () => {
+    h.role = "owner_admin";
+    h.pathname = "/exec";
+    const first = render(
+      <StaffShell nextPath="/exec" roles={["owner_admin"]}>
+        <h1>Dashboard</h1>
+      </StaffShell>,
+    );
+    expect(screen.getByRole("link", { name: "Dashboard" })).toHaveAttribute(
+      "href",
+      "/exec",
+    );
+    first.unmount();
+    h.role = "it_admin";
+    h.pathname = "/admin/audit";
+    render(
+      <StaffShell nextPath="/admin/users" roles={["it_admin"]}>
+        <h1>Audit</h1>
+      </StaffShell>,
+    );
+    expect(screen.getByRole("link", { name: "Users" })).toHaveAttribute(
+      "href",
+      "/admin/users",
+    );
+    expect(screen.getByRole("link", { name: "Audit" })).toHaveAttribute(
+      "href",
+      "/admin/audit",
+    );
+    expect(screen.getByRole("link", { name: "Audit" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    expect(screen.getByRole("link", { name: "Dead letters" })).toHaveAttribute(
+      "href",
+      "/admin/dlq",
+    );
+    expect(screen.getByRole("link", { name: "Rates" })).toHaveAttribute(
+      "href",
+      "/admin/rates",
+    );
+  });
+
+  it("keeps the licence queue out of Today's current state", () => {
+    h.pathname = "/desk/licences";
+    render(
+      <StaffShell nextPath="/desk" branchOnly>
+        <h1>Licence queue</h1>
+      </StaffShell>,
+    );
+    expect(screen.getByRole("link", { name: "Today" })).not.toHaveAttribute(
+      "aria-current",
+    );
+    expect(screen.getByRole("link", { name: "Licence queue" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+  });
+
+  it("returns a signed-out visitor to the fleet path after login", () => {
+    h.status = "anonymous";
+    render(
+      <StaffShell nextPath="/fleet-ops/vehicles" roles={["fleet_admin"]}>
+        <h1>Vehicles</h1>
+      </StaffShell>,
+    );
+    expect(h.replace).toHaveBeenCalledWith(
+      "/login?next=%2Ffleet-ops%2Fvehicles",
+    );
+  });
+});

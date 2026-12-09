@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  AUDIT_SERVICES,
   BRANCH_CODES,
   FUEL_LEVELS,
   INVOICE_STATUSES,
@@ -9,7 +10,7 @@ import {
   RENTAL_STATUSES,
   RESERVATION_STATUSES,
   ROLES,
-  DLQ_QUEUES,
+  STAFF_ROLES,
   VEHICLE_CLASSES,
   VEHICLE_STATUSES,
 } from "./types";
@@ -506,7 +507,8 @@ export const DlqQueueListSchema = z.object({
   items: z
     .array(
       z.object({
-        queue: z.enum(DLQ_QUEUES).optional(),
+        // Any string: the real stack lists more queues than the spec's path enum (A-51).
+        queue: z.string().optional(),
         depth: z.number().int().optional(),
       }),
     )
@@ -540,6 +542,66 @@ export const DlqReplaySchema = z.object({
   queue: z.string().optional(), // the queue it was sent back to, not the DLQ
 });
 export type DlqReplay = z.infer<typeof DlqReplaySchema>;
+
+// ---- F5: audit log and staff accounts (it_admin; audit also owner_admin) ----
+
+// GET /admin/audit. `detail` is free-form but already masked by the server.
+export const AuditItemSchema = z.object({
+  service: z.enum(AUDIT_SERVICES),
+  id: z.number().int(),
+  at: iso,
+  actor_id: z.string().nullable(),
+  actor_role: z.string().nullable(),
+  action: z.string(),
+  entity: z.string(),
+  entity_id: z.string().nullable(),
+  detail: z.record(z.string(), z.unknown()),
+});
+export type AuditItem = z.infer<typeof AuditItemSchema>;
+export const AuditPageSchema = z.object({
+  items: z.array(AuditItemSchema),
+  total: z.number().int(),
+  limit: z.number().int(),
+  offset: z.number().int(),
+});
+export type AuditPage = z.infer<typeof AuditPageSchema>;
+
+const staffRole = z.enum(STAFF_ROLES);
+
+export const StaffUserSchema = z.object({
+  id: z.string(),
+  email: z.string(),
+  name: z.string().nullable(),
+  role: staffRole,
+  branch: branchCode.nullable(),
+  disabled: z.boolean(),
+  mfa_enabled: z.boolean(),
+  created_at: iso,
+  last_login_at: iso.nullable(),
+});
+export type StaffUser = z.infer<typeof StaffUserSchema>;
+export const StaffUserPageSchema = z.object({
+  items: z.array(StaffUserSchema),
+  total: z.number().int(),
+});
+export type StaffUserPage = z.infer<typeof StaffUserPageSchema>;
+
+// POST /admin/users. No password or link is returned: the setup link goes to the email.
+export const StaffUserCreatedSchema = z.object({
+  id: z.string(),
+  email: z.string(),
+  name: z.string(),
+  role: staffRole,
+  branch: branchCode.nullable(),
+  disabled: z.boolean(),
+  mfa_enabled: z.boolean(),
+  setup_link_sent: z.boolean(),
+});
+export type StaffUserCreated = z.infer<typeof StaffUserCreatedSchema>;
+
+// POST /admin/users/{id}/reset-password and /reset-totp (202)
+export const SetupLinkSentSchema = z.object({ setup_link_sent: z.boolean() });
+export type SetupLinkSent = z.infer<typeof SetupLinkSentSchema>;
 
 const UTILISATION_BANDS = [
   "BELOW_TARGET",

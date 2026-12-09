@@ -1,11 +1,13 @@
 import { z } from "zod";
 import type { TransportRequest } from "../transport";
 import {
+  AUDIT_SERVICES,
   BRANCH_CODES,
   DLQ_QUEUES,
   FUEL_LEVELS,
   IMAGE_TYPES,
   PHOTO_ANGLES,
+  STAFF_ROLES,
   VEHICLE_CLASSES,
   VEHICLE_STATUSES,
   type BranchCode,
@@ -20,6 +22,8 @@ import {
   type RentalSummary,
   type Reservation,
   type Role,
+  type StaffRole,
+  type StaffUser,
   type Vehicle,
 } from "../types";
 import { dashboard, exportCsv, fleetStatus } from "./reports";
@@ -30,6 +34,7 @@ import {
   MOCK_TOTP,
   PENALTY_PER_HOUR,
   PMS_INTERVAL_KM,
+  PMS_WARNING_KM,
   makeRateCard,
   type MockUser,
 } from "./fixtures";
@@ -42,6 +47,7 @@ import {
   rentalStatus,
   setCsrfCookie,
   toIso,
+  type AuditRec,
   type MockState,
   type RentalRec,
   type ReservationRec,
@@ -375,11 +381,96 @@ function invoiceFor(user: MockUser, inv: Invoice): Invoice {
 
 const DESK = ["branch_staff", "owner_admin"] as const;
 
-/** A queue name from the path; anything outside the five dead-letter queues is 404. */
+/** A queue name from the path; anything outside the eight dead-letter queues is 404. */
 function dlqQueue(name: string): (typeof DLQ_QUEUES)[number] {
   const q = DLQ_QUEUES.find((x) => x === name);
   if (!q) throw new Fail(404, "Not found", "Not a known dead-letter queue.");
   return q;
+}
+
+// ---- F5: staff accounts and audit log ----
+
+const OWNER_MANAGED = "owner_admin accounts are managed outside the API";
+const SEED_CREATED_AT = "2026-11-01T09:00:00+08:00";
+
+const isStaff = (u: MockUser) => !isCustomer(u);
+const staffRoleOf = (u: MockUser): StaffRole =>
+  STAFF_ROLES.find((r) => u.roles.includes(r)) ?? "branch_staff";
+
+function toStaffUser(u: MockUser): StaffUser {
+  return {
+    id: u.user_id,
+    email: u.email,
+    name: u.name,
+    role: staffRoleOf(u),
+    branch: u.branch,
+    disabled: u.disabled ?? false,
+    mfa_enabled: u.mfa_enabled,
+    created_at: u.created_at ?? SEED_CREATED_AT,
+    last_login_at: null,
+  };
+}
+
+/** The staff account in the path. A customer or unknown id is the same 404. */
+function staffTarget(s: MockState, id: string): MockUser {
+  const u = s.users.find((x) => x.user_id === id && isStaff(x));
+  if (!u) throw new Fail(404, "User not found");
+  return u;
+}
+
+function audit(
+  s: MockState,
+  actor: MockUser,
+  action: string,
+  target: MockUser,
+  detail: Record<string, unknown> = {},
+): void {
+  const rec: AuditRec = {
+    service: "customer",
+    id: s.nextAuditId++,
+    at: toIso(s.now()),
+    actor_id: actor.user_id,
+    actor_role: staffRoleOf(actor),
+    action,
+    entity: "user",
+    entity_id: target.user_id,
+    detail,
+  };
+  s.audit.push(rec);
+}
+
+/** branch_staff needs a branch; every other role must not have one (422). */
+function checkBranchRule(role: StaffRole, branch: BranchCode | null) {
+  if (role === "branch_staff" && !branch)
+    throw fieldError("Pick a branch.", "branch", "required for branch_staff");
+  if (role !== "branch_staff" && branch)
+    throw fieldError(
+      "Only branch staff have a branch.",
+      "branch",
+      "not allowed for this role",
+    );
+}
+
+/** The 60-calls-per-hour limit is a server rule; the mock does not count calls. */
+const staffRole = z.enum(STAFF_ROLES);
+
+/** Reset-password and reset-totp: the same checks, a setup link is queued, nothing secret is returned. */
+function resetStaff(
+  ctx: MockContext,
+  action: "user.reset_password" | "user.reset_totp",
+): MockResult {
+  const admin = requireUser(ctx, "it_admin");
+  const target = staffTarget(ctx.state, ctx.params.id);
+  if (staffRoleOf(target) === "owner_admin")
+    throw new Fail(403, "Not allowed", OWNER_MANAGED);
+  if (target.user_id === admin.user_id)
+    throw new Fail(409, "You cannot reset your own account");
+  if (target.disabled) throw new Fail(409, "Enable the account first");
+  if (action === "user.reset_totp") target.mfa_enabled = false;
+  if (ctx.state.refreshUserId === target.user_id)
+    ctx.state.refreshUserId = null;
+  audit(ctx.state, admin, action, target);
+  return ok({ setup_link_sent: true }, 202);
 }
 
 /** `to` not before `from`, at most 366 days (422 "Invalid period"). */
@@ -864,14 +955,23 @@ export const handlers: Record<string, Handler> = {
     ) {
       throw new Fail(409, "PMS due", "Record the service before releasing it.");
     }
+    if (b.odometer_km !== undefined && b.odometer_km < v.odometer_km) {
+      throw fieldError(
+        "The odometer cannot go backwards.",
+        "odometer_km",
+        "lower than the current odometer",
+      );
+    }
     Object.assign(v, b);
     if (b.odometer_km !== undefined) {
       v.since_pms_km = b.odometer_km - (v.odometer_at_last_pms ?? 0);
       if (v.since_pms_km >= PMS_INTERVAL_KM) {
         v.pms_status = "DUE";
         v.status = "MAINTENANCE"; // blocks the vehicle by itself
-      } else if (v.since_pms_km >= PMS_INTERVAL_KM * 0.9) {
+      } else if (v.since_pms_km >= PMS_WARNING_KM) {
         v.pms_status = "WARNING";
+      } else {
+        v.pms_status = "OK";
       }
     }
     return ok(v);
@@ -1606,6 +1706,227 @@ export const handlers: Record<string, Handler> = {
     });
   },
 
+  "GET /admin/audit": (ctx) => {
+    requireUser(ctx, "it_admin", "owner_admin");
+    const q = parse(
+      z.object({
+        service: z.enum(AUDIT_SERVICES).optional(),
+        actor: z.string().max(64).optional(),
+        action: z
+          .string()
+          .max(64)
+          .regex(/^[a-z_.]+$/)
+          .optional(),
+        entity: z
+          .string()
+          .max(32)
+          .regex(/^[a-z_]+$/)
+          .optional(),
+        entity_id: z.string().max(64).optional(),
+        from: calendarDate.optional(),
+        to: calendarDate.optional(),
+        limit: z.coerce.number().int().min(1).max(100).default(50),
+        offset: z.coerce.number().int().min(0).default(0),
+      }),
+      ctx.query,
+    );
+    if (q.offset + q.limit > 1000)
+      throw fieldError(
+        "offset + limit must be at most 1000.",
+        "offset",
+        "offset + limit must be at most 1000",
+      );
+    if (q.from && q.to) checkPeriod(q.from, q.to);
+    const rows = ctx.state.audit
+      .filter(
+        (r) =>
+          (!q.service || r.service === q.service) &&
+          (!q.actor || r.actor_id === q.actor) &&
+          (!q.action || r.action.startsWith(q.action)) &&
+          (!q.entity || r.entity === q.entity) &&
+          (!q.entity_id || r.entity_id === q.entity_id) &&
+          (!q.from || r.at.slice(0, 10) >= q.from) &&
+          (!q.to || r.at.slice(0, 10) <= q.to),
+      )
+      // newest first, then service, then id descending
+      .sort(
+        (a, b) =>
+          b.at.localeCompare(a.at) ||
+          a.service.localeCompare(b.service) ||
+          b.id - a.id,
+      );
+    return ok({
+      items: rows.slice(q.offset, q.offset + q.limit),
+      total: rows.length,
+      limit: q.limit,
+      offset: q.offset,
+    });
+  },
+
+  "GET /admin/users": (ctx) => {
+    requireUser(ctx, "it_admin");
+    const q = parse(
+      z.object({
+        q: z.string().max(100).optional(),
+        role: staffRole.optional(),
+        branch: branchEnum.optional(),
+        disabled: z.enum(["true", "false"]).optional(),
+        limit: z.coerce.number().int().min(1).max(100).default(50),
+        offset: z.coerce.number().int().min(0).max(10000).default(0),
+      }),
+      ctx.query,
+    );
+    const needle = q.q?.toLowerCase();
+    const rows = ctx.state.users
+      .filter(isStaff)
+      .map(toStaffUser)
+      .filter(
+        (u) =>
+          (!needle ||
+            u.email.toLowerCase().includes(needle) ||
+            (u.name ?? "").toLowerCase().includes(needle)) &&
+          (!q.role || u.role === q.role) &&
+          (!q.branch || u.branch === q.branch) &&
+          (q.disabled === undefined || u.disabled === (q.disabled === "true")),
+      );
+    return ok({
+      items: rows.slice(q.offset, q.offset + q.limit),
+      total: rows.length,
+    });
+  },
+
+  "POST /admin/users": (ctx) => {
+    const admin = requireUser(ctx, "it_admin");
+    const b = parse(
+      z.strictObject({
+        email: z.string().email(),
+        name: z.string().min(1).max(100),
+        role: staffRole,
+        branch: branchEnum.optional(),
+      }),
+      ctx.body,
+    );
+    if (b.role === "owner_admin")
+      throw new Fail(403, "Not allowed", OWNER_MANAGED);
+    checkBranchRule(b.role, b.branch ?? null);
+    const s = ctx.state;
+    const email = b.email.toLowerCase();
+    // Any account counts, customer or staff, and the answer never says which.
+    if (s.users.some((u) => u.email.toLowerCase() === email))
+      throw new Fail(409, "Email already registered");
+    const u: MockUser = {
+      user_id: crypto.randomUUID(),
+      email,
+      name: b.name,
+      mobile: "",
+      address: null,
+      roles: [b.role],
+      branch: b.branch ?? null,
+      mfa_enabled: false,
+      disabled: false,
+      created_at: toIso(s.now()),
+      password: crypto.randomUUID(), // random and discarded: the account is set up from the emailed link
+      licence: null,
+      licenceInfo: null,
+    };
+    s.users.push(u);
+    audit(s, admin, "user.create", u, {
+      role: b.role,
+      branch: b.branch ?? null,
+    });
+    return ok(
+      {
+        id: u.user_id,
+        email: u.email,
+        name: b.name,
+        role: b.role,
+        branch: u.branch,
+        disabled: false,
+        mfa_enabled: false,
+        setup_link_sent: true,
+      },
+      201,
+    );
+  },
+
+  "PATCH /admin/users/{id}": (ctx) => {
+    const admin = requireUser(ctx, "it_admin");
+    const target = staffTarget(ctx.state, ctx.params.id);
+    const b = parse(
+      z.strictObject({
+        role: staffRole.optional(),
+        branch: branchEnum.optional(),
+        disabled: z.boolean().optional(),
+      }),
+      ctx.body,
+    );
+    if (Object.keys(b).length === 0)
+      throw fieldError(
+        "Send at least one field.",
+        "body",
+        "at least one field",
+      );
+    if (staffRoleOf(target) === "owner_admin" || b.role === "owner_admin")
+      throw new Fail(403, "Not allowed", OWNER_MANAGED);
+
+    const before = toStaffUser(target);
+    const role = b.role ?? before.role;
+    // A role change drops the old branch unless a new one comes with it.
+    const branch =
+      b.branch ?? (b.role && b.role !== before.role ? null : before.branch);
+    checkBranchRule(role, branch);
+    const disabled = b.disabled ?? before.disabled;
+    const self = target.user_id === admin.user_id;
+    const accessChanged =
+      role !== before.role ||
+      branch !== before.branch ||
+      disabled !== before.disabled;
+    if (self && ((disabled && !before.disabled) || role !== before.role))
+      throw new Fail(409, "You cannot disable or demote yourself");
+    if (
+      before.role === "it_admin" &&
+      !before.disabled &&
+      (role !== "it_admin" || disabled) &&
+      !ctx.state.users.some(
+        (u) =>
+          u !== target &&
+          isStaff(u) &&
+          staffRoleOf(u) === "it_admin" &&
+          !u.disabled,
+      )
+    )
+      throw new Fail(409, "At least one active IT admin must remain");
+
+    if (!accessChanged) return ok(before); // nothing changed: 200, no audit
+    const s = ctx.state;
+    const changes: Record<string, unknown> = {};
+    if (role !== before.role)
+      changes.role = { before: before.role, after: role };
+    if (branch !== before.branch)
+      changes.branch = { before: before.branch, after: branch };
+    target.roles = [role];
+    target.branch = branch;
+    target.disabled = disabled;
+    if (Object.keys(changes).length)
+      audit(s, admin, "user.update", target, changes);
+    if (disabled !== before.disabled)
+      audit(s, admin, disabled ? "user.disable" : "user.enable", target, {
+        disabled: { before: before.disabled, after: disabled },
+      });
+    // Role, branch change or disabling ends the sessions of that account (enabling does not).
+    if (
+      (role !== before.role || branch !== before.branch || disabled) &&
+      s.refreshUserId === target.user_id
+    )
+      s.refreshUserId = null;
+    return ok(toStaffUser(target));
+  },
+
+  "POST /admin/users/{id}/reset-password": (ctx) =>
+    resetStaff(ctx, "user.reset_password"),
+  "POST /admin/users/{id}/reset-totp": (ctx) =>
+    resetStaff(ctx, "user.reset_totp"),
+
   "GET /reports/dashboard": (ctx) => {
     requireUser(ctx, "owner_admin");
     const q = parse(
@@ -1682,6 +2003,8 @@ export const handlers: Record<string, Handler> = {
     v.odometer_at_last_pms = odometer;
     v.since_pms_km = 0;
     v.pms_status = "OK";
+    // A PMS returns a MAINTENANCE vehicle to AVAILABLE; RENTED and RESERVED keep their status.
+    if (v.status === "MAINTENANCE") v.status = "AVAILABLE";
     return ok(maintenanceView(s, v), 201);
   },
 };

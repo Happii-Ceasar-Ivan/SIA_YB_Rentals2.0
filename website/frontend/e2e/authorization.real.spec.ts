@@ -5,9 +5,15 @@ const API = process.env.F3_API_ORIGIN ?? "http://127.0.0.1:8080";
 const PASSWORD = "e2e-only-8-char-pass";
 const startDate = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
 const START = startDate.toISOString();
-const END = new Date(startDate.getTime() + 2 * 24 * 60 * 60 * 1000).toISOString();
+const END = new Date(
+  startDate.getTime() + 2 * 24 * 60 * 60 * 1000,
+).toISOString();
 
 test("customer A cannot open customer B's booking URL", async ({ page }) => {
+  test.skip(
+    !process.env.F3_API_ORIGIN,
+    "Needs the real stack: set F3_API_ORIGIN to run it.",
+  );
   const api = await request.newContext({ baseURL: API });
   let bookingId: string | undefined;
   let customerBToken: string | undefined;
@@ -41,8 +47,7 @@ test("customer A cannot open customer B's booking URL", async ({ page }) => {
     });
     expect(available.status()).toBe(200);
     const vehicleId = (await available.json()).vehicles?.[0]?.id as
-      | number
-      | undefined;
+      number | undefined;
     expect(vehicleId).toBeDefined();
 
     const reservation = await api.post("/api/v1/reservations", {
@@ -69,11 +74,12 @@ test("customer A cannot open customer B's booking URL", async ({ page }) => {
       response.url().includes("/api/v1/auth/login"),
     );
     await page.getByRole("button", { name: "Sign in" }).click();
-    expect((await customerALogin).status(), "customer A login through the UI").toBe(200);
+    expect(
+      (await customerALogin).status(),
+      "customer A login through the UI",
+    ).toBe(200);
 
-    await expect(page).toHaveURL(
-      new RegExp(`/account/bookings/${bookingId}$`),
-    );
+    await expect(page).toHaveURL(new RegExp(`/account/bookings/${bookingId}$`));
     await expect(page.getByRole("link", { name: "Account" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
     await expect(page.getByRole("link", { name: "Log in" })).toHaveCount(0);

@@ -619,7 +619,7 @@ describe("dead-letter queues and reports (B5)", () => {
   it("lists depths, peeks without removing, and replay removes one message", async () => {
     as("u-it-1");
     const depths = await api.dlqQueues();
-    expect(depths.items).toHaveLength(5);
+    expect(depths.items).toHaveLength(8); // every queue in the spec's enum
     expect(
       depths.items?.find((i) => i.queue === "rental.booking.q.dlq")?.depth,
     ).toBe(2);
@@ -693,5 +693,104 @@ describe("dead-letter queues and reports (B5)", () => {
     expect(csv.split("\r\n")[0]).toBe(
       "reservation_id,status,vehicle_class,pickup_branch,return_branch,start_at,end_at,created_at,confirmed_at,cancelled_at",
     );
+  });
+});
+
+describe("fleet ops (F5 package 1)", () => {
+  it("seeds a WARNING vehicle at 28000 km and two DUE vehicles at 30000 km", async () => {
+    as("u-fleet-1");
+    const { items } = await api.vehicles();
+    const byId = (id: number) => items.find((v) => v.id === id)!;
+    expect(byId(9).pms_status).toBe("WARNING");
+    expect(byId(9).since_pms_km).toBe(28000);
+    for (const id of [11, 12]) {
+      expect(byId(id).pms_status).toBe("DUE");
+      expect(byId(id).since_pms_km).toBe(30000);
+    }
+    expect(byId(12).status).toBe("MAINTENANCE");
+    for (const v of items)
+      expect(v.odometer_at_last_pms ?? 0).toBeGreaterThanOrEqual(0);
+  });
+
+  it("moves PMS status with the odometer at 28000 and 30000 km since the last PMS", async () => {
+    as("u-fleet-1");
+    const v = (await api.vehicles()).items.find((x) => x.id === 1)!;
+    const base = v.odometer_at_last_pms!;
+    expect(
+      (await api.updateVehicle(1, { odometer_km: base + 27999 })).pms_status,
+    ).toBe("OK");
+    const warn = await api.updateVehicle(1, { odometer_km: base + 28000 });
+    expect(warn.pms_status).toBe("WARNING");
+    const due = await api.updateVehicle(1, { odometer_km: base + 30000 });
+    expect(due.pms_status).toBe("DUE");
+    expect(due.status).toBe("MAINTENANCE");
+  });
+
+  it("refuses an odometer that goes backwards with a 422 on odometer_km", async () => {
+    as("u-fleet-1");
+    const before = (await api.vehicles()).items.find((x) => x.id === 1)!;
+    const p = await problemOf(
+      api.updateVehicle(1, { odometer_km: before.odometer_km - 1 }),
+    );
+    expect(p.status).toBe(422);
+    expect(p.errors?.[0].field).toBe("odometer_km");
+    const after = (await api.vehicles()).items.find((x) => x.id === 1)!;
+    expect(after.odometer_km).toBe(before.odometer_km);
+  });
+
+  it("records a PMS on a MAINTENANCE vehicle and frees it; a RENTED one keeps its status", async () => {
+    as("u-fleet-1");
+    const m = await api.addMaintenance(12, {});
+    expect(m.pms_status).toBe("OK");
+    expect(m.since_pms_km).toBe(0);
+    expect((await api.vehicles()).items.find((x) => x.id === 12)!.status).toBe(
+      "AVAILABLE",
+    );
+    await api.addMaintenance(11, {});
+    expect((await api.vehicles()).items.find((x) => x.id === 11)!.status).toBe(
+      "RENTED",
+    );
+  });
+
+  it("lets other staff roles read vehicles but not change them", async () => {
+    for (const who of ["u-staff-1", "u-owner-1"]) {
+      as(who);
+      expect(
+        (
+          await problemOf(
+            api.createVehicle({
+              plate: "YB-0099",
+              vehicle_class: "FAMILY_SUV",
+              branch: "QC",
+            }),
+          )
+        ).status,
+      ).toBe(403);
+      expect(
+        (await problemOf(api.updateVehicle(1, { odometer_km: 99999 }))).status,
+      ).toBe(403);
+      expect((await problemOf(api.addMaintenance(1, {}))).status).toBe(403);
+      expect((await api.vehicles()).items.length).toBeGreaterThan(0);
+      expect((await api.maintenance(1)).vehicle_id).toBe(1);
+    }
+  });
+
+  it("retires a vehicle and drops it from availability", async () => {
+    as("u-fleet-1");
+    const range = [
+      "2026-12-09T10:00:00+08:00",
+      "2026-12-10T10:00:00+08:00",
+    ] as const;
+    const before = (
+      await api.availability({ start: range[0], end: range[1] })
+    ).vehicles.map((x) => x.id);
+    expect(before).toContain(1);
+    expect((await api.updateVehicle(1, { status: "RETIRED" })).status).toBe(
+      "RETIRED",
+    );
+    const after = (
+      await api.availability({ start: range[0], end: range[1] })
+    ).vehicles.map((x) => x.id);
+    expect(after).not.toContain(1);
   });
 });

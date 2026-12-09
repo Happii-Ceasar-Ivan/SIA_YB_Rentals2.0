@@ -255,3 +255,26 @@ describe("LoginScreen", () => {
     );
   });
 });
+
+describe("LoginScreen role areas", () => {
+  it.each([
+    ["fleet_admin", "/fleet-ops/pms"],
+    ["owner_admin", "/exec"],
+    ["it_admin", "/admin/users"],
+  ])("lets %s return to %s", (role, next) => {
+    h.status = "authenticated";
+    h.user = { role };
+    render(<LoginScreen next={next} />);
+    expect(h.replace).toHaveBeenCalledWith(next);
+  });
+
+  it.each(["/fleet-ops/pms", "/exec", "/admin/users"])(
+    "keeps a customer out of %s",
+    (next) => {
+      h.status = "authenticated";
+      h.user = { role: "customer" };
+      render(<LoginScreen next={next} />);
+      expect(h.replace).toHaveBeenCalledWith("/search");
+    },
+  );
+});

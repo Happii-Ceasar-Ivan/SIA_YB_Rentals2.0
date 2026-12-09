@@ -1,0 +1,239 @@
+/* IT admin screens. They sit on the dark staff shell and reuse desk.css; tokens only. */
+
+.admin-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  margin-bottom: var(--s-5);
+  padding-bottom: var(--s-3);
+  border-bottom: 1px solid var(--seam);
+}
+
+.admin-nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--target-min);
+  padding: 0 var(--s-3);
+  border-radius: var(--r-control);
+  color: var(--on-dark-muted);
+  font: 600 var(--type-sign-label-size) / 1 var(--font-sign);
+  letter-spacing: 0.04em;
+  text-decoration: none;
+  text-transform: uppercase;
+}
+
+.admin-nav a:hover {
+  color: var(--on-dark);
+}
+
+.admin-nav a[aria-current="page"] {
+  background: var(--asphalt-panel);
+  color: var(--on-dark);
+  box-shadow: inset 0 -3px 0 var(--sodium-amber);
+}
+
+.admin-nav a:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.admin-page .desk-field {
+  max-width: none;
+}
+
+.admin-filters {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--s-4);
+  align-items: start;
+}
+
+.admin-filters .desk-actions {
+  grid-column: 1 / -1;
+}
+
+.admin-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s-4);
+  align-items: start;
+}
+
+.admin-form .desk-actions,
+.admin-form > .problem {
+  grid-column: 1 / -1;
+}
+
+.admin-page .yu-hint,
+.admin-page .admin-hint {
+  color: var(--on-dark-muted);
+}
+
+.admin-page .yu-field-error,
+.admin-page .admin-field-error {
+  padding-left: var(--s-2);
+  border-left: 3px solid var(--signal-red);
+  color: var(--on-dark);
+  font-size: var(--type-small-size);
+}
+
+.admin-page select[aria-invalid="true"] {
+  border-color: var(--signal-red);
+}
+
+.admin-pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-3);
+}
+
+.admin-pager p {
+  margin: 0;
+  color: var(--on-dark-muted);
+  font-size: var(--type-small-size);
+  font-variant-numeric: tabular-nums;
+}
+
+.admin-result {
+  margin: 0;
+  padding: var(--s-3) var(--s-4);
+  border: 1px solid var(--seam);
+  border-left: 4px solid var(--lane-green-lit);
+  border-radius: var(--r-control);
+  background: var(--asphalt-panel);
+  color: var(--on-dark);
+}
+
+.admin-result:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.admin-panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-3);
+}
+
+.admin-panel h2:focus {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 4px;
+}
+
+.admin-json {
+  margin: 0;
+  overflow-x: auto;
+  color: var(--on-dark);
+  font: 400 var(--type-small-size) / 1.4 var(--font-body);
+}
+
+dl.admin-json {
+  display: grid;
+  gap: var(--s-1);
+  overflow-wrap: anywhere;
+}
+
+dl.admin-json div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+
+dl.admin-json dt {
+  color: var(--on-dark-muted);
+}
+
+dl.admin-json dd {
+  margin: 0;
+}
+
+pre.admin-json {
+  padding: var(--s-3);
+  border: 1px solid var(--seam);
+  border-radius: var(--r-control);
+  background: var(--asphalt);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.admin-messages {
+  display: grid;
+  gap: var(--s-4);
+}
+
+.admin-message {
+  display: grid;
+  gap: var(--s-3);
+  padding: var(--s-4);
+  border: 1px solid var(--seam);
+  border-radius: var(--r-control);
+}
+
+.admin-state {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+
+.admin-state::before {
+  content: "";
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 50%;
+  background: var(--lane-green-lit);
+}
+
+.admin-state.is-off::before {
+  background: var(--on-dark-muted);
+}
+
+.admin-num {
+  font-variant-numeric: tabular-nums;
+}
+
+.admin-amber {
+  color: var(--sodium-amber);
+  font-variant-numeric: tabular-nums;
+}
+
+.admin-page .desk-page-heading + .admin-nav-gap {
+  margin-top: 0;
+}
+
+@media (max-width: 900px) {
+  .admin-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 620px) {
+  .admin-filters,
+  .admin-form {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Hidden text inside table cells stays inside the table wrapper's scroll area. */
+.admin-page .desk-table th,
+.admin-page .desk-table td {
+  position: relative;
+}
+
+/* The shared picker label is Ink Muted for light surfaces; the admin screens are dark. */
+.admin-page .dtp-label {
+  color: var(--on-dark-muted);
+}
+
+.admin-page .admin-subhead {
+  margin: var(--s-2) 0 calc(var(--s-2) * -1);
+  font: 700 var(--type-title-size) / 1.1 var(--font-sign);
+  text-transform: uppercase;
+}
+
+/* The heading's action button must not squeeze into three lines on a phone. */
+@media (max-width: 620px) {
+  .admin-page .desk-page-heading {
+    flex-wrap: wrap;
+  }
+}

@@ -1,0 +1,136 @@
+/* Fleet admin screens. They sit on the dark staff shell and reuse desk.css; tokens only. */
+
+.fo-filters {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--s-4);
+  align-items: end;
+}
+
+.fo-filters .desk-field {
+  max-width: none;
+}
+
+.fo-form {
+  max-width: 42rem;
+}
+
+/* the plate search input is a plain .desk-field, not a .yu-field */
+.fo-page .desk-field input {
+  width: 100%;
+  min-height: var(--target-min);
+  border: 1px solid var(--control-edge);
+  border-radius: var(--r-control);
+  padding: var(--s-2) var(--s-3);
+  background: var(--pylon-face);
+  color: var(--ink);
+  font: inherit;
+}
+
+.fo-page .desk-field input:focus-visible,
+.fo-page .desk-field select:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* hints and errors on the dark ground (you.css sets them for light forms) */
+.fo-page .yu-hint {
+  color: var(--on-dark-muted);
+}
+
+.fo-page .yu-field-error,
+.fo-page .fo-field-error {
+  padding-left: var(--s-2);
+  border-left: 3px solid var(--signal-red);
+  color: var(--on-dark);
+}
+
+.fo-page select[aria-invalid="true"] {
+  border-color: var(--signal-red);
+}
+
+.fo-page .desk-muted {
+  margin: 0;
+  color: var(--on-dark-muted);
+  font-size: var(--type-small-size);
+}
+
+.fo-page .desk-muted:empty {
+  display: none;
+}
+
+.fo-pms-list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fo-pms-list li {
+  display: grid;
+  grid-template-columns:
+    minmax(6rem, 8rem) minmax(0, 2fr) minmax(0, 1fr)
+    repeat(2, minmax(0, 1.2fr));
+  gap: var(--s-3);
+  align-items: center;
+  min-height: var(--target-min);
+  padding: var(--s-2) 0;
+  border-top: 1px solid var(--seam);
+}
+
+.fo-pms-list li:first-child {
+  border-top: 0;
+}
+
+.fo-page h1 {
+  scroll-margin-block-start: var(--s-5);
+}
+
+.fo-page h1:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 4px;
+}
+
+@media (max-width: 900px) {
+  .fo-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .fo-pms-list li {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 620px) {
+  .fo-filters {
+    grid-template-columns: 1fr;
+  }
+
+  .fo-pms-list li {
+    grid-template-columns: 1fr;
+    gap: var(--s-1);
+  }
+}
+
+/* Back links were 17px tall; give them the 44px target. */
+.fo-page .desk-back a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--target-min);
+}
+
+/* Amber is for numbers only: the word stays plain, the km figure stays lit. */
+.fo-page .desk-pms.is-warning {
+  color: var(--on-dark);
+}
+
+.fo-page .desk-pms.is-warning small {
+  color: var(--sodium-amber);
+}
+
+/* Words (PMS status, vehicle status) are not numbers, so they are not amber. */
+.fo-page .desk-result-facts dd.fo-fact-word {
+  color: var(--on-dark);
+  font: 700 var(--type-title-size) / 1.1 var(--font-sign);
+  text-transform: uppercase;
+}

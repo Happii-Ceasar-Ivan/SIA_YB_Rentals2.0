@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { pickDate } from "./pick-datetime";
 
 // Runs on the in-page mock (NEXT_PUBLIC_USE_MOCKS default). Mock state lives in page
 // memory: a full reload ends anonymous (docs/f2-session-api.md), so every flow here
@@ -52,7 +53,7 @@ test("staff asked for a code: the field appears, then they sign in", async ({
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page).toHaveURL(/\/desk$/);
   await expect(
-    page.getByRole("heading", { level: 1, name: "Today at QC" }),
+    page.getByRole("heading", { level: 1, name: "Today at MKT" }),
   ).toBeVisible();
 });
 
@@ -106,7 +107,7 @@ test("sign-up inside the booking, then licence upload, then continue", async ({
     buffer: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10]),
   });
   await page.getByLabel("Licence number").fill("D01-23-000777");
-  await page.getByLabel("Expiry date").fill("2031-05-01");
+  await pickDate(page, "Expiry date", "2031-05-01");
   await page.getByRole("button", { name: "Upload licence" }).click();
   await expect(page.getByText("Pending")).toBeVisible();
   await page.getByRole("button", { name: "Continue" }).click();

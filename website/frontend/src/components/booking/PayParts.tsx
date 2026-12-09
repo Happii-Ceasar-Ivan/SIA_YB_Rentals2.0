@@ -37,7 +37,7 @@ export function PayFrame({
 
 export function PaySkeleton() {
   return (
-    <div aria-busy="true">
+    <div aria-busy="true" className="py-loading">
       <p role="status" className="bs-hidden">
         Loading your booking
       </p>

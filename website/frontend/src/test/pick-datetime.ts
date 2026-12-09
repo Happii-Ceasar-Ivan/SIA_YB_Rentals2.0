@@ -26,3 +26,28 @@ export async function pickDateTime(
   await user.selectOptions(within(dialog).getByLabelText("Time"), time);
   await user.click(within(dialog).getByRole("button", { name: "Done" }));
 }
+
+/** Pick "YYYY-MM-DD" in the date-only picker whose label starts with `label` (it closes itself). */
+export async function pickDate(user: UserEvent, label: string, date: string) {
+  await user.click(
+    screen.getByRole("button", { name: new RegExp(`^${label}`) }),
+  );
+  const dialog = screen.getByRole("dialog");
+  const { y, m } = parseYmd(date);
+  await user.selectOptions(within(dialog).getByLabelText("Year"), String(y));
+  const heading = `${MONTH_NAMES[m]} ${y}`;
+  for (let i = 0; i < 12 && !within(dialog).queryByText(heading); i++) {
+    // The year jump keeps the month on screen, so walk to the wanted month.
+    const shown = within(dialog).getByText(/^[A-Z][a-z]+ \d{4}$/).textContent!;
+    const [name] = shown.split(" ");
+    const back = MONTH_NAMES.indexOf(name as (typeof MONTH_NAMES)[number]) > m;
+    await user.click(
+      within(dialog).getByRole("button", {
+        name: back ? "Previous month" : "Next month",
+      }),
+    );
+  }
+  await user.click(
+    within(dialog).getByRole("button", { name: dayLabel(date) }),
+  );
+}

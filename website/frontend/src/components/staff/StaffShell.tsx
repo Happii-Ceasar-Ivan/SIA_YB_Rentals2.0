@@ -13,32 +13,71 @@ const STAFF_ROLES: readonly Role[] = [
   "it_admin",
 ] as const;
 
+type NavItem = { href: string; label: string };
+
+// Each staff role's own links. The first one is that role's home (the brand link).
+const NAV: Record<Exclude<Role, "customer">, NavItem[]> = {
+  branch_staff: [
+    { href: "/desk", label: "Today" },
+    { href: "/desk/licences", label: "Licence queue" },
+  ],
+  fleet_admin: [
+    { href: "/fleet-ops/vehicles", label: "Vehicles" },
+    { href: "/fleet-ops/pms", label: "PMS" },
+    { href: "/fleet-ops/damage", label: "Damage" },
+  ],
+  owner_admin: [{ href: "/exec", label: "Dashboard" }],
+  it_admin: [
+    { href: "/admin/users", label: "Users" },
+    { href: "/admin/audit", label: "Audit" },
+    { href: "/admin/dlq", label: "Dead letters" },
+    { href: "/admin/rates", label: "Rates" },
+  ],
+};
+
+// The branch "Today" link also covers the release and return pages; "Licence queue" does not.
+function isCurrent(role: Role, href: string, pathname: string): boolean {
+  if (role === "branch_staff" && href === "/desk")
+    return (
+      pathname === "/desk" ||
+      pathname.startsWith("/desk/release/") ||
+      pathname.startsWith("/desk/return/")
+    );
+  return pathname === href || pathname.startsWith(`${href}/`);
+}
+
 export function StaffShell({
   children,
   nextPath = "/staff",
   branchOnly = false,
+  roles,
 }: {
   children: React.ReactNode;
   nextPath?: string;
+  /** Same as roles={["branch_staff"]}. */
   branchOnly?: boolean;
+  /** Only these roles may enter; any other staff role goes to /staff. */
+  roles?: readonly Role[];
 }) {
   const router = useRouter();
   const pathname = usePathname();
   const { status, user, signOut } = useSession();
   const [signingOut, setSigningOut] = useState(false);
   const isStaff = user !== null && STAFF_ROLES.includes(user.role);
-  const branchDenied = branchOnly && user?.role !== "branch_staff";
+  const allowed: readonly Role[] | undefined =
+    roles ?? (branchOnly ? ["branch_staff"] : undefined);
+  const roleDenied =
+    allowed !== undefined && (!user || !allowed.includes(user.role));
 
   useEffect(() => {
     if (status === "anonymous" && !signingOut)
       router.replace(`/login?next=${encodeURIComponent(nextPath)}`);
     else if (status === "authenticated" && user?.role === "customer")
       router.replace("/account/bookings");
-    else if (status === "authenticated" && branchDenied)
-      router.replace("/staff");
-  }, [branchDenied, nextPath, router, signingOut, status, user?.role]);
+    else if (status === "authenticated" && roleDenied) router.replace("/staff");
+  }, [nextPath, roleDenied, router, signingOut, status, user?.role]);
 
-  if (status !== "authenticated" || !isStaff || branchDenied) {
+  if (status !== "authenticated" || !isStaff || roleDenied) {
     return (
       <p className="staff-check" role="status">
         Checking staff access
@@ -57,47 +96,27 @@ export function StaffShell({
     }
   }
 
+  const role = user.role;
+  const nav = role === "customer" ? [] : NAV[role];
+
   return (
-    <div className="staff-shell">
+    <div className="staff-shell on-dark">
       <header className="staff-header">
-        <Link
-          className="staff-brand"
-          href={user.role === "branch_staff" ? "/desk" : "/staff"}
-        >
+        <Link className="staff-brand" href={nav[0]?.href ?? "/staff"}>
           YB Rental <span>Staff</span>
         </Link>
         <nav aria-label="Staff">
-          {user.role === "branch_staff" ? (
-            <>
-              <Link
-                aria-current={
-                  pathname === "/desk" ||
-                  pathname.startsWith("/desk/release/") ||
-                  pathname.startsWith("/desk/return/")
-                    ? "page"
-                    : undefined
-                }
-                href="/desk"
-              >
-                Today
-              </Link>
-              <Link
-                aria-current={
-                  pathname.startsWith("/desk/licences") ? "page" : undefined
-                }
-                href="/desk/licences"
-              >
-                Licence queue
-              </Link>
-            </>
-          ) : (
+          {nav.map((item) => (
             <Link
-              aria-current={pathname === "/staff" ? "page" : undefined}
-              href="/staff"
+              aria-current={
+                isCurrent(role, item.href, pathname) ? "page" : undefined
+              }
+              href={item.href}
+              key={item.href}
             >
-              Staff home
+              {item.label}
             </Link>
-          )}
+          ))}
           <button
             className="staff-signout"
             disabled={signingOut}

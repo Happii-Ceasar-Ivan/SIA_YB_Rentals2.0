@@ -358,7 +358,6 @@ export function ReviewScreen({
     const taken = problem?.kind === "taken";
     body = (
       <>
-        <LicenceReminder returnTo={here} />
         <div className="vd-grid">
           <section className="vd-car vd-panel" aria-labelledby="vd-car-h">
             <Car
@@ -408,6 +407,8 @@ export function ReviewScreen({
           </p>
           {!taken && back}
         </div>
+        {/* After the content: it appears once the licence lookup ends, and must not push the price down. */}
+        <LicenceReminder returnTo={here} />
       </>
     );
   }

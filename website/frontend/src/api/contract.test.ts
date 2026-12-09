@@ -328,7 +328,7 @@ beforeAll(async () => {
   as("u-fleet-1");
   await step("maintenance", () => api.maintenance(11));
   await step("addMaintenance", () =>
-    api.addMaintenance(11, { odometer_km: 28000, notes: "Done" }),
+    api.addMaintenance(11, { odometer_km: 42000, notes: "Done" }),
   );
 
   // B5: dead-letter queues (it_admin) and reports.
@@ -341,6 +341,24 @@ beforeAll(async () => {
       `booking.confirmed:${SEED.pickupReady}`,
     ),
   );
+  // F5: staff accounts and the audit log.
+  await step("listAudit", () => api.listAudit({ service: "notification" }));
+  await step("listStaffUsers", () => api.listStaffUsers({ q: "carla" }));
+  let staffId = "";
+  await step("createStaffUser", async () => {
+    const c = await api.createStaffUser({
+      email: "new.desk@example.test",
+      name: "New Desk",
+      role: "branch_staff",
+      branch: "QC",
+    });
+    staffId = c.id;
+  });
+  await step("updateStaffUser", () =>
+    api.updateStaffUser(staffId, { branch: "NAIA" }),
+  );
+  await step("resetStaffPassword", () => api.resetStaffPassword(staffId));
+  await step("resetStaffTotp", () => api.resetStaffTotp(staffId));
   as("u-owner-1");
   await step("reportDashboard", () =>
     api.reportDashboard({ from: "2026-12-01", to: "2026-12-31" }),

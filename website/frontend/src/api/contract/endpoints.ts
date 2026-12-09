@@ -1,6 +1,7 @@
 import type { z } from "zod";
 import {
   AcceptedSchema,
+  AuditPageSchema,
   AvailabilityResponseSchema,
   BranchSchema,
   CancelResultSchema,
@@ -31,7 +32,11 @@ import {
   ReservationListSchema,
   ReservationSchema,
   ReturnResultSchema,
+  SetupLinkSentSchema,
   SignupResponseSchema,
+  StaffUserCreatedSchema,
+  StaffUserPageSchema,
+  StaffUserSchema,
   TodayBoardSchema,
   TokenResponseSchema,
   VehicleListSchema,
@@ -41,7 +46,7 @@ import {
 
 export type EndpointStatus = "LIVE" | "DRAFT";
 export type EndpointSource =
-  "B0 gateway" | "B1" | "B2" | "B3" | "B4" | "B5" | "B6";
+  "B0 gateway" | "B1" | "B2" | "B3" | "B4" | "B5" | "B6" | "B7";
 
 export interface EndpointRow {
   /** Name of the client function that calls this endpoint. */
@@ -349,6 +354,53 @@ export const ENDPOINTS: readonly EndpointRow[] = [
     "B5",
     200,
     DlqReplaySchema,
+  ),
+  // Audit log and staff accounts (F5)
+  row("listAudit", "GET", "/admin/audit", "LIVE", "B6", 200, AuditPageSchema),
+  row(
+    "listStaffUsers",
+    "GET",
+    "/admin/users",
+    "LIVE",
+    "B6",
+    200,
+    StaffUserPageSchema,
+  ),
+  row(
+    "createStaffUser",
+    "POST",
+    "/admin/users",
+    "LIVE",
+    "B6",
+    201,
+    StaffUserCreatedSchema,
+  ),
+  row(
+    "updateStaffUser",
+    "PATCH",
+    "/admin/users/{id}",
+    "LIVE",
+    "B6",
+    200,
+    StaffUserSchema,
+  ),
+  row(
+    "resetStaffPassword",
+    "POST",
+    "/admin/users/{id}/reset-password",
+    "LIVE",
+    "B6",
+    202,
+    SetupLinkSentSchema,
+  ),
+  row(
+    "resetStaffTotp",
+    "POST",
+    "/admin/users/{id}/reset-totp",
+    "LIVE",
+    "B6",
+    202,
+    SetupLinkSentSchema,
   ),
   row(
     "reportDashboard",

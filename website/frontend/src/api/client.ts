@@ -3,6 +3,8 @@ import { readCookie } from "./session/csrf";
 import type { Transport, TransportRequest } from "./transport";
 import type {
   Accepted,
+  AuditPage,
+  AuditQuery,
   AvailabilityQuery,
   AvailabilityResponse,
   Branch,
@@ -54,7 +56,14 @@ import type {
   ReturnRequest,
   ReturnResult,
   SignupRequest,
+  SetupLinkSent,
   SignupResponse,
+  StaffUser,
+  StaffUserCreateRequest,
+  StaffUserCreated,
+  StaffUserPage,
+  StaffUserPatchRequest,
+  StaffUsersQuery,
   TodayBoard,
   TodayQuery,
   TokenResponse,
@@ -357,6 +366,19 @@ export function createApiClient({
         params: { queue },
         body: { message_id: messageId },
       }),
+    // Audit log and staff accounts (F5)
+    listAudit: (query: AuditQuery = {}) =>
+      call<AuditPage>("listAudit", { query: q(query) }),
+    listStaffUsers: (query: StaffUsersQuery = {}) =>
+      call<StaffUserPage>("listStaffUsers", { query: q(query) }),
+    createStaffUser: (body: StaffUserCreateRequest) =>
+      call<StaffUserCreated>("createStaffUser", { body }),
+    updateStaffUser: (id: string, body: StaffUserPatchRequest) =>
+      call<StaffUser>("updateStaffUser", { params: { id }, body }),
+    resetStaffPassword: (id: string) =>
+      call<SetupLinkSent>("resetStaffPassword", { params: { id } }),
+    resetStaffTotp: (id: string) =>
+      call<SetupLinkSent>("resetStaffTotp", { params: { id } }),
     // Reports (B5)
     reportDashboard: (query: DashboardQuery) =>
       call<Dashboard>("reportDashboard", { query: q(query) }),
