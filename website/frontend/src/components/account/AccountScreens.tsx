@@ -2,7 +2,13 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import {
   api,
   ApiNetworkError,
@@ -30,7 +36,10 @@ import { loginHref, retryWait } from "@/components/booking/vehicle-query";
 import { Field } from "@/components/you/Field";
 import { DateTimePicker } from "@/components/search/DateTimePicker";
 import { earliestPickup } from "@/components/search/datetime";
-import { checkLicenceFile, uploadLicenceImage } from "@/components/you/licence-upload";
+import {
+  checkLicenceFile,
+  uploadLicenceImage,
+} from "@/components/you/licence-upload";
 import "./account.css";
 
 type ReservationGroup = "upcoming" | "active" | "past";
@@ -94,7 +103,10 @@ function AccountFrame({
   );
 }
 
-type ProfileState = { kind: "loading" } | { kind: "error"; error: unknown } | { kind: "ready"; me: Me };
+type ProfileState =
+  | { kind: "loading" }
+  | { kind: "error"; error: unknown }
+  | { kind: "ready"; me: Me };
 
 export function AccountProfileScreen() {
   const router = useRouter();
@@ -106,28 +118,129 @@ export function AccountProfileScreen() {
   useEffect(() => {
     if (status !== "authenticated" || user?.role !== "customer") return;
     let live = true;
-    api.me().then(me => { if (live) setState({ kind: "ready", me }); }, error => { if (live) setState({ kind: "error", error }); });
-    return () => { live = false; };
+    api.me().then(
+      (me) => {
+        if (live) setState({ kind: "ready", me });
+      },
+      (error) => {
+        if (live) setState({ kind: "error", error });
+      },
+    );
+    return () => {
+      live = false;
+    };
   }, [attempt, status, user?.role]);
   async function logOut() {
-    setSigningOut(true); setSignOutError(false);
-    try { await signOut(); router.replace("/login"); }
-    catch { setSignOutError(true); }
-    finally { setSigningOut(false); }
+    setSigningOut(true);
+    setSignOutError(false);
+    try {
+      await signOut();
+      router.replace("/login");
+    } catch {
+      setSignOutError(true);
+    } finally {
+      setSigningOut(false);
+    }
   }
-  return <AccountFrame title="Your account">
-    {status === "unknown" && <p role="status">Checking your sign-in</p>}
-    {status === "anonymous" && <SignInPrompt next="/account" />}
-    {status === "authenticated" && user?.role !== "customer" && <p className="ac-message">This page is for customer accounts.</p>}
-    {status === "authenticated" && user?.role === "customer" && state.kind === "loading" && <div className="ac-loading" aria-busy="true"><p role="status">Loading your account</p><span /></div>}
-    {status === "authenticated" && user?.role === "customer" && state.kind === "error" && <ErrorState error={state.error} retry={() => { setState({ kind: "loading" }); setAttempt(x => x + 1); }} detail="Try again in a moment." />}
-    {status === "authenticated" && user?.role === "customer" && state.kind === "ready" && <div className="ac-profile">
-      <section aria-labelledby="ac-profile-heading"><h2 id="ac-profile-heading">Profile</h2><dl><div><dt>Name</dt><dd>{state.me.name || "Not provided"}</dd></div><div><dt>Email</dt><dd>{state.me.email}</dd></div><div><dt>Mobile</dt><dd>{state.me.mobile || "Not provided"}</dd></div><div><dt>Address</dt><dd>{state.me.address || "Not provided"}</dd></div></dl></section>
-      <section aria-labelledby="ac-licence-heading"><h2 id="ac-licence-heading">Driver’s licence</h2><p className="ac-licence-status">Status: {state.me.licence?.status ?? "Not uploaded"}</p>{state.me.licence?.expiry && <p>Expiry: {state.me.licence.expiry}</p>}{state.me.licence?.status === "REJECTED" && state.me.licence.reason && <p>Reason: {state.me.licence.reason}</p>}<Link className="ac-secondary" href="/account/licence">Upload or update licence</Link></section>
-      <section className="ac-account-actions"><h2>Sign out</h2><button className="ac-secondary" type="button" disabled={signingOut} onClick={() => void logOut()}>{signingOut ? "Signing out…" : "Sign out"}</button></section>
-    </div>}
-    {signOutError && <ProblemNotice title="We couldn't confirm sign-out."><p>Your session was cleared on this device. Try again to end the server session.</p><button className="ac-secondary" type="button" disabled={signingOut} onClick={() => void logOut()}>{signingOut ? "Signing out…" : "Try sign-out again"}</button></ProblemNotice>}
-  </AccountFrame>;
+  return (
+    <AccountFrame title="Your account">
+      {status === "unknown" && <p role="status">Checking your sign-in</p>}
+      {status === "anonymous" && <SignInPrompt next="/account" />}
+      {status === "authenticated" && user?.role !== "customer" && (
+        <p className="ac-message">This page is for customer accounts.</p>
+      )}
+      {status === "authenticated" &&
+        user?.role === "customer" &&
+        state.kind === "loading" && (
+          <div className="ac-loading" aria-busy="true">
+            <p role="status">Loading your account</p>
+            <span />
+          </div>
+        )}
+      {status === "authenticated" &&
+        user?.role === "customer" &&
+        state.kind === "error" && (
+          <ErrorState
+            error={state.error}
+            retry={() => {
+              setState({ kind: "loading" });
+              setAttempt((x) => x + 1);
+            }}
+            detail="Try again in a moment."
+          />
+        )}
+      {status === "authenticated" &&
+        user?.role === "customer" &&
+        state.kind === "ready" && (
+          <div className="ac-profile">
+            <section aria-labelledby="ac-profile-heading">
+              <h2 id="ac-profile-heading">Profile</h2>
+              <dl>
+                <div>
+                  <dt>Name</dt>
+                  <dd>{state.me.name || "Not provided"}</dd>
+                </div>
+                <div>
+                  <dt>Email</dt>
+                  <dd>{state.me.email}</dd>
+                </div>
+                <div>
+                  <dt>Mobile</dt>
+                  <dd>{state.me.mobile || "Not provided"}</dd>
+                </div>
+                <div>
+                  <dt>Address</dt>
+                  <dd>{state.me.address || "Not provided"}</dd>
+                </div>
+              </dl>
+            </section>
+            <section aria-labelledby="ac-licence-heading">
+              <h2 id="ac-licence-heading">Driver’s licence</h2>
+              <p className="ac-licence-status">
+                Status: {state.me.licence?.status ?? "Not uploaded"}
+              </p>
+              {state.me.licence?.expiry && (
+                <p>Expiry: {state.me.licence.expiry}</p>
+              )}
+              {state.me.licence?.status === "REJECTED" &&
+                state.me.licence.reason && (
+                  <p>Reason: {state.me.licence.reason}</p>
+                )}
+              <Link className="ac-secondary" href="/account/licence">
+                Upload or update licence
+              </Link>
+            </section>
+            <section className="ac-account-actions">
+              <h2>Sign out</h2>
+              <button
+                className="ac-secondary"
+                type="button"
+                disabled={signingOut}
+                onClick={() => void logOut()}
+              >
+                {signingOut ? "Signing out…" : "Sign out"}
+              </button>
+            </section>
+          </div>
+        )}
+      {signOutError && (
+        <ProblemNotice title="We couldn't confirm sign-out.">
+          <p>
+            Your session was cleared on this device. Try again to end the server
+            session.
+          </p>
+          <button
+            className="ac-secondary"
+            type="button"
+            disabled={signingOut}
+            onClick={() => void logOut()}
+          >
+            {signingOut ? "Signing out…" : "Try sign-out again"}
+          </button>
+        </ProblemNotice>
+      )}
+    </AccountFrame>
+  );
 }
 
 type LicenceFormErrors = { file?: string; number?: string; expiry?: string };
@@ -142,57 +255,166 @@ export function LicenceAccountScreen() {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
-  const [uploadError, setUploadError] = useState("Check your connection and try again. Your licence details were not saved.");
+  const [uploadError, setUploadError] = useState(
+    "Check your connection and try again. Your licence details were not saved.",
+  );
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (status !== "authenticated" || user?.role !== "customer") return;
     let live = true;
-    api.me().then(value => { if (live) { setMe(value); setLoadError(false); } }, () => { if (live) setLoadError(true); });
-    return () => { live = false; };
+    api.me().then(
+      (value) => {
+        if (live) {
+          setMe(value);
+          setLoadError(false);
+        }
+      },
+      () => {
+        if (live) setLoadError(true);
+      },
+    );
+    return () => {
+      live = false;
+    };
   }, [attempt, status, user?.role]);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const nextErrors: LicenceFormErrors = {};
     if (!file) nextErrors.file = "Choose a photo of the front of your licence.";
-    else { const invalid = checkLicenceFile(file); if (invalid) nextErrors.file = invalid; }
-    if (number.trim().length < 5) nextErrors.number = "Enter the licence number as printed on the card.";
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(expiry)) nextErrors.expiry = "Enter the expiry date shown on your licence.";
-    setErrors(nextErrors); setNotice(null); setFailed(false); setUploadError("Check your connection and try again. Your licence details were not saved.");
+    else {
+      const invalid = checkLicenceFile(file);
+      if (invalid) nextErrors.file = invalid;
+    }
+    if (number.trim().length < 5)
+      nextErrors.number = "Enter the licence number as printed on the card.";
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(expiry))
+      nextErrors.expiry = "Enter the expiry date shown on your licence.";
+    setErrors(nextErrors);
+    setNotice(null);
+    setFailed(false);
+    setUploadError(
+      "Check your connection and try again. Your licence details were not saved.",
+    );
     if (Object.keys(nextErrors).length || !file) return;
     setBusy(true);
     try {
       const image_key = await uploadLicenceImage(file);
       await api.submitLicence({ number: number.trim(), expiry, image_key });
-      setFile(null); setNumber(""); setExpiry(""); setNotice("Licence uploaded. It is pending review.");
-      setAttempt(x => x + 1);
+      setFile(null);
+      setNumber("");
+      setExpiry("");
+      setNotice("Licence uploaded. It is pending review.");
+      setAttempt((x) => x + 1);
     } catch (error) {
-      if (error instanceof ApiNetworkError) setUploadError("Check your connection and try again. Your licence details were not saved.");
-      else if (error instanceof ApiProblem && error.status === 413) setUploadError("That image is too large. Choose an image up to 5 MB.");
-      else if (error instanceof ApiProblem && [400, 422].includes(error.status)) setUploadError("The server could not accept those licence details or that image. Check the number, expiry date and image, then try again.");
-      else if (error instanceof ApiProblem && error.status === 429) setUploadError("Too many upload attempts. Wait a moment, then try again.");
-      else setUploadError("We couldn't save the licence. Check the details and try again.");
+      if (error instanceof ApiNetworkError)
+        setUploadError(
+          "Check your connection and try again. Your licence details were not saved.",
+        );
+      else if (error instanceof ApiProblem && error.status === 413)
+        setUploadError("That image is too large. Choose an image up to 5 MB.");
+      else if (error instanceof ApiProblem && [400, 422].includes(error.status))
+        setUploadError(
+          "The server could not accept those licence details or that image. Check the number, expiry date and image, then try again.",
+        );
+      else if (error instanceof ApiProblem && error.status === 429)
+        setUploadError(
+          "Too many upload attempts. Wait a moment, then try again.",
+        );
+      else
+        setUploadError(
+          "We couldn't save the licence. Check the details and try again.",
+        );
       setFailed(true);
+    } finally {
+      setBusy(false);
     }
-    finally { setBusy(false); }
   }
-  return <AccountFrame title="Your driver’s licence">
-    <Link className="ac-back" href="/account">Back to your account</Link>
-    {status === "unknown" && <p role="status">Checking your sign-in</p>}
-    {status === "anonymous" && <SignInPrompt next="/account/licence" />}
-    {status === "authenticated" && user?.role !== "customer" && <p className="ac-message">Licence upload is for customer accounts.</p>}
-    {status === "authenticated" && user?.role === "customer" && loadError && <ProblemNotice title="We couldn't load your licence status."><p>Try again in a moment.</p><button className="ac-secondary" type="button" onClick={() => { setLoadError(false); setAttempt(x => x + 1); }}>Try again</button></ProblemNotice>}
-    {status === "authenticated" && user?.role === "customer" && me && <div className="ac-profile">
-      <section><h2>Current licence</h2><p>Status: {me.licence?.status ?? "Not uploaded"}</p>{me.licence?.expiry && <p>Expiry: {me.licence.expiry}</p>}{me.licence?.status === "REJECTED" && me.licence.reason && <p>Reason: {me.licence.reason}</p>}</section>
-      <form className="ac-licence-form" onSubmit={submit}>
-        <h2>{me.licence ? "Upload a replacement" : "Upload your licence"}</h2>
-        {notice && <p role="status">{notice}</p>}{failed && <ProblemNotice title="We couldn't upload your licence."><p>{uploadError}</p></ProblemNotice>}
-        <div className="yu-field"><label htmlFor="ac-licence-file">Photo of the licence front</label><input id="ac-licence-file" type="file" accept="image/jpeg,image/png,image/webp" onChange={e => setFile(e.currentTarget.files?.[0] ?? null)} aria-invalid={errors.file ? true : undefined} />{errors.file && <span className="yu-field-error">{errors.file}</span>}<span className="yu-hint">JPEG, PNG or WebP; up to 5 MB.</span></div>
-        <Field label="Licence number" autoComplete="off" value={number} onChange={e => setNumber(e.target.value)} error={errors.number} />
-        <DateTimePicker id="ac-licence-expiry" name="expiry" mode="date" label="Expiry date" value={expiry} onChange={setExpiry} invalid={!!errors.expiry} error={errors.expiry} />
-        <button className="ac-primary" type="submit" disabled={busy}>{busy ? "Uploading…" : "Upload licence"}</button>
-      </form>
-    </div>}
-  </AccountFrame>;
+  return (
+    <AccountFrame title="Your driver’s licence">
+      <Link className="ac-back" href="/account">
+        Back to your account
+      </Link>
+      {status === "unknown" && <p role="status">Checking your sign-in</p>}
+      {status === "anonymous" && <SignInPrompt next="/account/licence" />}
+      {status === "authenticated" && user?.role !== "customer" && (
+        <p className="ac-message">Licence upload is for customer accounts.</p>
+      )}
+      {status === "authenticated" && user?.role === "customer" && loadError && (
+        <ProblemNotice title="We couldn't load your licence status.">
+          <p>Try again in a moment.</p>
+          <button
+            className="ac-secondary"
+            type="button"
+            onClick={() => {
+              setLoadError(false);
+              setAttempt((x) => x + 1);
+            }}
+          >
+            Try again
+          </button>
+        </ProblemNotice>
+      )}
+      {status === "authenticated" && user?.role === "customer" && me && (
+        <div className="ac-profile">
+          <section>
+            <h2>Current licence</h2>
+            <p>Status: {me.licence?.status ?? "Not uploaded"}</p>
+            {me.licence?.expiry && <p>Expiry: {me.licence.expiry}</p>}
+            {me.licence?.status === "REJECTED" && me.licence.reason && (
+              <p>Reason: {me.licence.reason}</p>
+            )}
+          </section>
+          <form className="ac-licence-form" onSubmit={submit}>
+            <h2>
+              {me.licence ? "Upload a replacement" : "Upload your licence"}
+            </h2>
+            {notice && <p role="status">{notice}</p>}
+            {failed && (
+              <ProblemNotice title="We couldn't upload your licence.">
+                <p>{uploadError}</p>
+              </ProblemNotice>
+            )}
+            <div className="yu-field">
+              <label htmlFor="ac-licence-file">
+                Photo of the licence front
+              </label>
+              <input
+                id="ac-licence-file"
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                onChange={(e) => setFile(e.currentTarget.files?.[0] ?? null)}
+                aria-invalid={errors.file ? true : undefined}
+              />
+              {errors.file && (
+                <span className="yu-field-error">{errors.file}</span>
+              )}
+              <span className="yu-hint">JPEG, PNG or WebP; up to 5 MB.</span>
+            </div>
+            <Field
+              label="Licence number"
+              autoComplete="off"
+              value={number}
+              onChange={(e) => setNumber(e.target.value)}
+              error={errors.number}
+            />
+            <DateTimePicker
+              id="ac-licence-expiry"
+              name="expiry"
+              mode="date"
+              label="Expiry date"
+              value={expiry}
+              onChange={setExpiry}
+              invalid={!!errors.expiry}
+              error={errors.expiry}
+            />
+            <button className="ac-primary" type="submit" disabled={busy}>
+              {busy ? "Uploading…" : "Upload licence"}
+            </button>
+          </form>
+        </div>
+      )}
+    </AccountFrame>
+  );
 }
 
 function BookingStatus({
@@ -631,30 +853,58 @@ export function BookingDetailScreen({ id }: { id: string }) {
   };
   const cancelBooking = async () => {
     if (actionBusy) return;
-    setActionBusy(true); setActionError(null); setActionNotice(null);
+    setActionBusy(true);
+    setActionError(null);
+    setActionNotice(null);
     try {
       const result = await api.cancelReservation(id);
-      setActionNotice(`Booking cancelled. Cancellation fee: PHP ${formatPeso(result.cancellation_fee)} (${result.cancellation_fee_status}).`);
+      setActionNotice(
+        `Booking cancelled. Cancellation fee: PHP ${formatPeso(result.cancellation_fee)} (${result.cancellation_fee_status}).`,
+      );
       retry();
     } catch (error) {
-      setActionError(error instanceof ApiProblem && error.status === 409 ? "This booking can no longer be cancelled." : "We couldn't cancel this booking. Try again in a moment.");
-    } finally { setActionBusy(false); }
+      setActionError(
+        error instanceof ApiProblem && error.status === 409
+          ? "This booking can no longer be cancelled."
+          : "We couldn't cancel this booking. Try again in a moment.",
+      );
+    } finally {
+      setActionBusy(false);
+    }
   };
   const extendBooking = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (actionBusy) return;
-    if (!newEnd) { setExtendError("Choose the new return date and time."); return; }
+    if (!newEnd) {
+      setExtendError("Choose the new return date and time.");
+      return;
+    }
     setExtendError("");
-    setActionBusy(true); setActionError(null); setActionNotice(null);
+    setActionBusy(true);
+    setActionError(null);
+    setActionNotice(null);
     try {
       // Preserve the time the customer selected in their local timezone.
       // Availability and any charge are decided and returned by the server.
-      const result = await api.extendReservation(id, { new_end: new Date(newEnd).toISOString() });
-      setActionNotice(`Booking extended. New end: ${timeLabel(result.end)}. Extension charge: PHP ${formatPeso(result.extension_charge)} (${result.extension_charge_status}).`);
-      setNewEnd(""); retry();
+      const result = await api.extendReservation(id, {
+        new_end: new Date(newEnd).toISOString(),
+      });
+      setActionNotice(
+        `Booking extended. New end: ${timeLabel(result.end)}. Extension charge: PHP ${formatPeso(result.extension_charge)} (${result.extension_charge_status}).`,
+      );
+      setNewEnd("");
+      retry();
     } catch (error) {
-      setActionError(error instanceof ApiProblem && error.status === 409 ? "The vehicle is not available for that extension, or this booking can no longer be extended." : error instanceof ApiProblem && error.status === 422 ? "Choose an end time after the current return time." : "We couldn't extend this booking. Try again in a moment.");
-    } finally { setActionBusy(false); }
+      setActionError(
+        error instanceof ApiProblem && error.status === 409
+          ? "The vehicle is not available for that extension, or this booking can no longer be extended."
+          : error instanceof ApiProblem && error.status === 422
+            ? "Choose an end time after the current return time."
+            : "We couldn't extend this booking. Try again in a moment.",
+      );
+    } finally {
+      setActionBusy(false);
+    }
   };
 
   return (
@@ -700,10 +950,90 @@ export function BookingDetailScreen({ id }: { id: string }) {
             )}
           </div>
           <TripPanel reservation={currentDetail.snapshot.reservation} showRef />
-          {actionNotice && <p className="ac-action-notice" role="status">{actionNotice}</p>}
-          {actionError && <ProblemNotice title="Booking update not completed."><p>{actionError}</p></ProblemNotice>}
-          {(["PENDING_PAYMENT", "CONFIRMED"] as const).includes(currentDetail.snapshot.reservation.status as "PENDING_PAYMENT" | "CONFIRMED") && <section className="ac-booking-actions" aria-label="Booking actions"><h2>Booking actions</h2><p>The server confirms the cancellation and any fee.</p>{confirmCancel ? <><p role="alert">Cancel this booking? This action cannot be undone.</p><button className="ac-secondary" type="button" disabled={actionBusy} onClick={() => void cancelBooking()}>{actionBusy ? "Working…" : "Confirm cancellation"}</button><button className="ac-secondary" type="button" disabled={actionBusy} onClick={() => setConfirmCancel(false)}>Keep booking</button></> : <button className="ac-secondary" type="button" disabled={actionBusy} onClick={() => setConfirmCancel(true)}>Cancel booking</button>}</section>}
-          {(["CONFIRMED", "ACTIVE"] as const).includes(currentDetail.snapshot.reservation.status as "CONFIRMED" | "ACTIVE") && <form className="ac-booking-actions" onSubmit={extendBooking}><h2>Extend your booking</h2><p>The server checks availability and returns any extension charge.</p><DateTimePicker id="ac-extend-end" name="new_end" label="New return date and time" value={newEnd} onChange={v => { setNewEnd(v); setExtendError(""); }} invalid={!!extendError} error={extendError} getMin={() => earliestPickup()} /><button className="ac-secondary" type="submit" disabled={actionBusy}>{actionBusy ? "Working…" : "Request extension"}</button></form>}
+          {actionNotice && (
+            <p className="ac-action-notice" role="status">
+              {actionNotice}
+            </p>
+          )}
+          {actionError && (
+            <ProblemNotice title="Booking update not completed.">
+              <p>{actionError}</p>
+            </ProblemNotice>
+          )}
+          {(["PENDING_PAYMENT", "CONFIRMED"] as const).includes(
+            currentDetail.snapshot.reservation.status as
+              "PENDING_PAYMENT" | "CONFIRMED",
+          ) && (
+            <section
+              className="ac-booking-actions"
+              aria-label="Booking actions"
+            >
+              <h2>Booking actions</h2>
+              <p>The server confirms the cancellation and any fee.</p>
+              {confirmCancel ? (
+                <>
+                  <p role="alert">
+                    Cancel this booking? This action cannot be undone.
+                  </p>
+                  <button
+                    className="ac-secondary"
+                    type="button"
+                    disabled={actionBusy}
+                    onClick={() => void cancelBooking()}
+                  >
+                    {actionBusy ? "Working…" : "Confirm cancellation"}
+                  </button>
+                  <button
+                    className="ac-secondary"
+                    type="button"
+                    disabled={actionBusy}
+                    onClick={() => setConfirmCancel(false)}
+                  >
+                    Keep booking
+                  </button>
+                </>
+              ) : (
+                <button
+                  className="ac-secondary"
+                  type="button"
+                  disabled={actionBusy}
+                  onClick={() => setConfirmCancel(true)}
+                >
+                  Cancel booking
+                </button>
+              )}
+            </section>
+          )}
+          {(["CONFIRMED", "ACTIVE"] as const).includes(
+            currentDetail.snapshot.reservation.status as "CONFIRMED" | "ACTIVE",
+          ) && (
+            <form className="ac-booking-actions" onSubmit={extendBooking}>
+              <h2>Extend your booking</h2>
+              <p>
+                The server checks availability and returns any extension charge.
+              </p>
+              <DateTimePicker
+                id="ac-extend-end"
+                name="new_end"
+                label="New return date and time"
+                value={newEnd}
+                onChange={(v) => {
+                  setNewEnd(v);
+                  setExtendError("");
+                }}
+                invalid={!!extendError}
+                error={extendError}
+                getMin={() => earliestPickup()}
+              />
+              <button
+                className="ac-secondary"
+                type="submit"
+                disabled={actionBusy}
+              >
+                {actionBusy ? "Working…" : "Request extension"}
+              </button>
+            </form>
+          )}
           {currentDetail.snapshot.invoice && (
             <DetailInvoice
               invoice={currentDetail.snapshot.invoice}

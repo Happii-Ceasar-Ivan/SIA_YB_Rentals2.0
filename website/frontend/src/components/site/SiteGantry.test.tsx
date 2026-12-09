@@ -5,8 +5,15 @@ import { SiteGantry } from "./SiteGantry";
 
 const pathname = vi.hoisted(() => ({ value: "/fleet" }));
 const router = vi.hoisted(() => ({ replace: vi.fn() }));
-const h = vi.hoisted(() => ({ status: "anonymous" as "unknown" | "anonymous" | "authenticated", user: null as { role: "customer" | "branch_staff" } | null, signOut: vi.fn() }));
-vi.mock("next/navigation", () => ({ usePathname: () => pathname.value, useRouter: () => router }));
+const h = vi.hoisted(() => ({
+  status: "anonymous" as "unknown" | "anonymous" | "authenticated",
+  user: null as { role: "customer" | "branch_staff" } | null,
+  signOut: vi.fn(),
+}));
+vi.mock("next/navigation", () => ({
+  usePathname: () => pathname.value,
+  useRouter: () => router,
+}));
 vi.mock("@/api/session/useSession", () => ({ useSession: () => h }));
 
 describe("SiteGantry", () => {
@@ -48,8 +55,13 @@ describe("SiteGantry", () => {
     h.signOut.mockResolvedValue(undefined);
     const user = userEvent.setup();
     render(<SiteGantry />);
-    expect(screen.getByRole("link", { name: "Account" })).toHaveAttribute("href", "/account");
-    expect(screen.queryByRole("link", { name: "Log in" })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Account" })).toHaveAttribute(
+      "href",
+      "/account",
+    );
+    expect(
+      screen.queryByRole("link", { name: "Log in" }),
+    ).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Sign out" }));
     await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/login"));
   });
@@ -57,11 +69,15 @@ describe("SiteGantry", () => {
   it("keeps a failed customer sign-out retryable", async () => {
     h.status = "authenticated";
     h.user = { role: "customer" };
-    h.signOut.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(undefined);
+    h.signOut
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce(undefined);
     const user = userEvent.setup();
     render(<SiteGantry />);
     await user.click(screen.getByRole("button", { name: "Sign out" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(/couldn't confirm sign-out/i);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /couldn't confirm sign-out/i,
+    );
     await user.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/login"));
   });
@@ -70,8 +86,12 @@ describe("SiteGantry", () => {
     h.status = "authenticated";
     h.user = { role: "branch_staff" };
     render(<SiteGantry />);
-    expect(screen.getByRole("link", { name: "Staff workspace" })).toHaveAttribute("href", "/staff");
-    expect(screen.queryByRole("link", { name: "Log in" })).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Staff workspace" }),
+    ).toHaveAttribute("href", "/staff");
+    expect(
+      screen.queryByRole("link", { name: "Log in" }),
+    ).not.toBeInTheDocument();
   });
 
   it("toggles the menu, closes on Escape and returns focus to the button", async () => {
