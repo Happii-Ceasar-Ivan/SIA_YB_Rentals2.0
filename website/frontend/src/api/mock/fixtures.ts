@@ -114,7 +114,9 @@ export function makeRateCard(): RateCard {
 }
 
 /** PMS limit used by the mock (kilometres between services). Server data in real life. */
-export const PMS_INTERVAL_KM = 5000;
+export const PMS_INTERVAL_KM = 30000;
+/** Kilometres since the last PMS at which the mock reports WARNING (spec: 28,000). */
+export const PMS_WARNING_KM = 28000;
 
 const CLASS_BY_ID: VehicleClass[] = [
   ...Array<VehicleClass>(5).fill("ECONOMY_SEDAN"),
@@ -126,10 +128,12 @@ const CLASS_BY_ID: VehicleClass[] = [
 export function makeVehicles(): Vehicle[] {
   return CLASS_BY_ID.map((vehicle_class, i) => {
     const id = i + 1;
-    const odometer_km = 8000 + id * 1750;
+    let odometer_km = 8000 + id * 1750;
     let since_pms_km = 1500 + id * 120;
-    if (id === 9) since_pms_km = 4600; // WARNING
-    if (id === 11) since_pms_km = 5200; // DUE: excluded from availability
+    if (id === 9) since_pms_km = PMS_WARNING_KM; // WARNING
+    // 11 and 12 are DUE (blocked). The last PMS was at 12,000 km, so it is never negative.
+    if (id === 11 || id === 12) since_pms_km = PMS_INTERVAL_KM;
+    if (id === 9 || id === 11 || id === 12) odometer_km = 12000 + since_pms_km;
     const v: Vehicle = {
       id,
       plate: `YB-${String(id).padStart(4, "0")}`,
@@ -139,7 +143,7 @@ export function makeVehicles(): Vehicle[] {
       odometer_km,
       odometer_at_last_pms: odometer_km - since_pms_km,
       since_pms_km,
-      pms_status: id === 9 ? "WARNING" : id === 11 ? "DUE" : "OK",
+      pms_status: id === 9 ? "WARNING" : id === 11 || id === 12 ? "DUE" : "OK",
     };
     return v;
   });
@@ -155,6 +159,10 @@ export interface MockUser {
   /** Branch code for staff; null for everyone else. */
   branch: BranchCode | null;
   mfa_enabled: boolean;
+  /** Staff only: a disabled account is listed but managed read-only (F5). */
+  disabled?: boolean;
+  /** Staff only; seed accounts use the default in the staff-list handler. */
+  created_at?: string;
   password: string;
   licence: Me["licence"];
   /** Behind GET /licences/{id}; the same licence as `licence`. */

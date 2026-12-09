@@ -1,0 +1,128 @@
+/* Staff confirm dialog: a light, bolted panel over the dark staff screens. */
+.sd-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: grid;
+  place-items: center;
+  padding: var(--s-4);
+  background: color-mix(in srgb, var(--tyre) 72%, transparent);
+}
+
+.sd-panel {
+  position: relative;
+  display: grid;
+  gap: var(--s-4);
+  width: min(100%, 30rem);
+  max-height: 100%;
+  overflow-y: auto;
+  padding: var(--s-6) var(--s-5) var(--s-5);
+  border: 1px solid var(--seam);
+  border-radius: var(--r-panel);
+  background: var(--pylon-face);
+  color: var(--ink);
+}
+
+.sd-panel:focus {
+  outline: none;
+}
+
+/* bolted corners */
+.sd-panel::before,
+.sd-panel::after {
+  content: "";
+  position: absolute;
+  top: var(--s-2);
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--seam);
+}
+
+.sd-panel::before {
+  left: var(--s-2);
+}
+
+.sd-panel::after {
+  right: var(--s-2);
+}
+
+.sd-panel h2 {
+  margin: 0;
+  font: 700 var(--type-title-size) / 1.05 var(--font-sign);
+  letter-spacing: 0.01em;
+  text-transform: uppercase;
+  text-wrap: balance;
+}
+
+.sd-body {
+  color: var(--ink-muted);
+  font-size: var(--type-body-app-size);
+}
+
+.sd-body > :first-child {
+  margin-top: 0;
+}
+
+.sd-body > :last-child {
+  margin-bottom: 0;
+}
+
+.sd-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--s-3);
+}
+
+.sd-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--target-min);
+  padding: 0 var(--s-4);
+  border: 1px solid transparent;
+  border-radius: var(--r-control);
+  font: 700 var(--type-sign-label-size) / 1.1 var(--font-sign);
+  text-transform: uppercase;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.sd-button.is-cancel {
+  border-color: var(--control-edge);
+  background: var(--white);
+  color: var(--ink);
+}
+
+.sd-button.is-destructive {
+  background: var(--signal-red);
+  color: var(--white);
+}
+
+.sd-button.is-destructive:hover:not(:disabled) {
+  background: var(--signal-red-press);
+}
+
+.sd-button.is-confirm {
+  background: var(--ink);
+  color: var(--pylon-face);
+}
+
+.sd-button.is-confirm:hover:not(:disabled) {
+  background: var(--ink-muted);
+}
+
+.sd-button:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+
+.sd-button:focus-visible {
+  outline: 3px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.sd-panel .problem {
+  margin: 0;
+}

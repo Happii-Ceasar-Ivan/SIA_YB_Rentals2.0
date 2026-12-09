@@ -1,5 +1,5 @@
 ﻿import { expect, test, type Page } from "@playwright/test";
-import { pickDateTime } from "./pick-datetime";
+import { pickDate, pickDateTime } from "./pick-datetime";
 
 // F2 end to end on the mock build (NFR-UX-001): the scripted first-time booking, refresh
 // in the middle, session expiry and a lost connection on Reserve. The mock backend lives
@@ -104,7 +104,7 @@ for (const variant of ["Later", "Upload now"] as const) {
         buffer: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10]),
       });
       await page.getByLabel("Licence number").fill("D01-23-000777");
-      await page.getByLabel("Expiry date").fill("2031-05-01");
+      await pickDate(page, "Expiry date", "2031-05-01");
       steps.fields += 3;
       await page.getByRole("button", { name: "Upload licence" }).click();
       steps.clicks++;

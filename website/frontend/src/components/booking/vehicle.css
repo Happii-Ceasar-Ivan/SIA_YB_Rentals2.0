@@ -260,6 +260,17 @@
 }
 
 /* ---------- skeleton ---------- */
+.vd-skeleton {
+  /* About the height of the loaded page, so the footer does not move when it arrives. */
+  min-height: 31rem;
+  align-content: start;
+}
+@media (max-width: 960px) {
+  .vd-skeleton {
+    /* The loaded page is taller than the screen: keep the footer off the first screen. */
+    min-height: 100svh;
+  }
+}
 .vd-bar {
   display: block;
   height: 1rem;

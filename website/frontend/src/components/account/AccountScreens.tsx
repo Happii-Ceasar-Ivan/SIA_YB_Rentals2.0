@@ -28,6 +28,8 @@ import {
 } from "@/components/booking/payment";
 import { loginHref, retryWait } from "@/components/booking/vehicle-query";
 import { Field } from "@/components/you/Field";
+import { DateTimePicker } from "@/components/search/DateTimePicker";
+import { earliestPickup } from "@/components/search/datetime";
 import { checkLicenceFile, uploadLicenceImage } from "@/components/you/licence-upload";
 import "./account.css";
 
@@ -186,7 +188,7 @@ export function LicenceAccountScreen() {
         {notice && <p role="status">{notice}</p>}{failed && <ProblemNotice title="We couldn't upload your licence."><p>{uploadError}</p></ProblemNotice>}
         <div className="yu-field"><label htmlFor="ac-licence-file">Photo of the licence front</label><input id="ac-licence-file" type="file" accept="image/jpeg,image/png,image/webp" onChange={e => setFile(e.currentTarget.files?.[0] ?? null)} aria-invalid={errors.file ? true : undefined} />{errors.file && <span className="yu-field-error">{errors.file}</span>}<span className="yu-hint">JPEG, PNG or WebP; up to 5 MB.</span></div>
         <Field label="Licence number" autoComplete="off" value={number} onChange={e => setNumber(e.target.value)} error={errors.number} />
-        <Field label="Expiry date" type="date" value={expiry} onChange={e => setExpiry(e.target.value)} error={errors.expiry} />
+        <DateTimePicker id="ac-licence-expiry" name="expiry" mode="date" label="Expiry date" value={expiry} onChange={setExpiry} invalid={!!errors.expiry} error={errors.expiry} />
         <button className="ac-primary" type="submit" disabled={busy}>{busy ? "Uploading…" : "Upload licence"}</button>
       </form>
     </div>}
@@ -539,6 +541,7 @@ export function BookingDetailScreen({ id }: { id: string }) {
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [newEnd, setNewEnd] = useState("");
+  const [extendError, setExtendError] = useState("");
   const currentDetail: DetailState =
     detail.id === id ? detail : { kind: "loading", id };
   const lit = useLit(currentDetail.kind === "ready");
@@ -639,7 +642,9 @@ export function BookingDetailScreen({ id }: { id: string }) {
   };
   const extendBooking = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (actionBusy || !newEnd) return;
+    if (actionBusy) return;
+    if (!newEnd) { setExtendError("Choose the new return date and time."); return; }
+    setExtendError("");
     setActionBusy(true); setActionError(null); setActionNotice(null);
     try {
       // Preserve the time the customer selected in their local timezone.
@@ -698,7 +703,7 @@ export function BookingDetailScreen({ id }: { id: string }) {
           {actionNotice && <p className="ac-action-notice" role="status">{actionNotice}</p>}
           {actionError && <ProblemNotice title="Booking update not completed."><p>{actionError}</p></ProblemNotice>}
           {(["PENDING_PAYMENT", "CONFIRMED"] as const).includes(currentDetail.snapshot.reservation.status as "PENDING_PAYMENT" | "CONFIRMED") && <section className="ac-booking-actions" aria-label="Booking actions"><h2>Booking actions</h2><p>The server confirms the cancellation and any fee.</p>{confirmCancel ? <><p role="alert">Cancel this booking? This action cannot be undone.</p><button className="ac-secondary" type="button" disabled={actionBusy} onClick={() => void cancelBooking()}>{actionBusy ? "Working…" : "Confirm cancellation"}</button><button className="ac-secondary" type="button" disabled={actionBusy} onClick={() => setConfirmCancel(false)}>Keep booking</button></> : <button className="ac-secondary" type="button" disabled={actionBusy} onClick={() => setConfirmCancel(true)}>Cancel booking</button>}</section>}
-          {(["CONFIRMED", "ACTIVE"] as const).includes(currentDetail.snapshot.reservation.status as "CONFIRMED" | "ACTIVE") && <form className="ac-booking-actions" onSubmit={extendBooking}><h2>Extend your booking</h2><p>The server checks availability and returns any extension charge.</p><Field label="New return date and time" type="datetime-local" required value={newEnd} onChange={e => setNewEnd(e.target.value)} /><button className="ac-secondary" type="submit" disabled={actionBusy}>{actionBusy ? "Working…" : "Request extension"}</button></form>}
+          {(["CONFIRMED", "ACTIVE"] as const).includes(currentDetail.snapshot.reservation.status as "CONFIRMED" | "ACTIVE") && <form className="ac-booking-actions" onSubmit={extendBooking}><h2>Extend your booking</h2><p>The server checks availability and returns any extension charge.</p><DateTimePicker id="ac-extend-end" name="new_end" label="New return date and time" value={newEnd} onChange={v => { setNewEnd(v); setExtendError(""); }} invalid={!!extendError} error={extendError} getMin={() => earliestPickup()} /><button className="ac-secondary" type="submit" disabled={actionBusy}>{actionBusy ? "Working…" : "Request extension"}</button></form>}
           {currentDetail.snapshot.invoice && (
             <DetailInvoice
               invoice={currentDetail.snapshot.invoice}

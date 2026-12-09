@@ -22,6 +22,27 @@ export const ROLES = [
 ] as const; // A-03
 export type Role = (typeof ROLES)[number];
 
+/** Roles an IT admin can see in the staff list (spec enum of StaffUser.role). */
+export const STAFF_ROLES = [
+  "branch_staff",
+  "fleet_admin",
+  "owner_admin",
+  "it_admin",
+] as const;
+export type StaffRole = (typeof STAFF_ROLES)[number];
+
+/** Services whose audit rows GET /admin/audit merges (spec enum). */
+export const AUDIT_SERVICES = [
+  "booking",
+  "billing",
+  "customer",
+  "fleet",
+  "rental",
+  "notification",
+  "reporting",
+] as const;
+export type AuditService = (typeof AUDIT_SERVICES)[number];
+
 // Reservation statuses in the spec. An unpaid hold that runs out becomes CANCELLED
 // (cancel_reason HOLD_EXPIRED); "overdue" is a rental status, not a reservation one.
 export const RESERVATION_STATUSES = [
@@ -91,6 +112,9 @@ export const DLQ_QUEUES = [
   "booking.rental.q.dlq",
   "fleet.rental.q.dlq",
   "reporting.q.dlq",
+  "booking.payment.q.dlq",
+  "booking.fleet.q.dlq",
+  "billing.booking.q.dlq",
 ] as const;
 export type DlqQueue = (typeof DLQ_QUEUES)[number];
 
@@ -250,6 +274,36 @@ export interface DlqMessagesQuery {
 export interface DlqReplayRequest {
   message_id: string;
 }
+export interface AuditQuery {
+  service?: AuditService;
+  actor?: string;
+  action?: string; // prefix match, e.g. "dlq."
+  entity?: string;
+  entity_id?: string;
+  from?: string; // YYYY-MM-DD, Asia/Manila
+  to?: string; // inclusive
+  limit?: number; // 1..100, default 50
+  offset?: number; // offset + limit at most 1000
+}
+export interface StaffUsersQuery {
+  q?: string; // email or name, case-insensitive
+  role?: StaffRole;
+  branch?: BranchCode;
+  disabled?: boolean;
+  limit?: number; // 1..100, default 50
+  offset?: number; // 0..10000
+}
+export interface StaffUserCreateRequest {
+  email: string;
+  name: string; // 1..100
+  role: StaffRole;
+  branch?: BranchCode; // required for branch_staff, refused for the other roles
+}
+export interface StaffUserPatchRequest {
+  role?: StaffRole;
+  branch?: BranchCode;
+  disabled?: boolean; // at least one field
+}
 export interface ReportPeriodQuery {
   from: string; // YYYY-MM-DD, Asia/Manila
   to: string; // inclusive, at most 366 days after `from`
@@ -308,4 +362,10 @@ export type {
   ReturnResult,
   Maintenance,
   MaintenanceRecord,
+  AuditItem,
+  AuditPage,
+  StaffUser,
+  StaffUserPage,
+  StaffUserCreated,
+  SetupLinkSent,
 } from "./schemas";

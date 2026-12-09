@@ -17,8 +17,10 @@ import {
   addDays,
   addMonths,
   dateOf,
+  dateTriggerLabel,
   dayLabel,
   isLocal,
+  isYmd,
   join,
   manilaToday,
   monthKey,
@@ -33,16 +35,24 @@ import "./date-time-picker.css";
 
 const noopSubscribe = () => () => {};
 
+/** Keep a day inside [lo, hi]; an empty bound is open. */
+const clamp = (day: string, lo: string, hi: string) =>
+  lo && day < lo ? lo : hi && day > hi ? hi : day;
+
 export interface DateTimePickerProps {
   id: string;
-  /** Form field name; the value travels as "YYYY-MM-DDTHH:mm" (Manila time). */
+  /** Form field name; the value travels as "YYYY-MM-DDTHH:mm" (Manila time), or "YYYY-MM-DD" in date mode. */
   name: string;
   label: string;
-  /** "YYYY-MM-DDTHH:mm" or "". */
+  /** "datetime" (default): day and time. "date": a day only, no time list. */
+  mode?: "datetime" | "date";
+  /** "YYYY-MM-DDTHH:mm" ("YYYY-MM-DD" in date mode) or "". */
   value: string;
   onChange: (value: string) => void;
-  /** Earliest allowed moment, read each time the popover opens. */
-  getMin?: () => string;
+  /** Earliest allowed moment (a day in date mode); a function is read each time the popover opens. */
+  getMin?: string | (() => string);
+  /** Latest allowed moment (a day in date mode), same style as getMin. */
+  getMax?: string | (() => string);
   /** Time given to a day picked while no time is chosen yet. */
   defaultTime?: string;
   invalid?: boolean;
@@ -59,9 +69,11 @@ export function DateTimePicker({
   id,
   name,
   label,
+  mode = "datetime",
   value,
   onChange,
   getMin,
+  getMax,
   defaultTime = "09:00",
   invalid,
   describedBy,
@@ -72,6 +84,7 @@ export function DateTimePicker({
   const valueId = useId();
   const monthId = useId();
   const timeId = useId();
+  const yearId = useId();
   const errorId = `${id}-error`;
   const rootRef = useRef<HTMLDivElement>(null);
   const popRef = useRef<HTMLDivElement>(null);
@@ -81,6 +94,8 @@ export function DateTimePicker({
 
   const [open, setOpen] = useState(false);
   const [min, setMin] = useState("");
+  const [max, setMax] = useState("");
+  const dateOnly = mode === "date";
   const [focus, setFocus] = useState(""); // the roving day, also the month shown
   const hydrated = useSyncExternalStore(
     noopSubscribe,
@@ -89,15 +104,18 @@ export function DateTimePicker({
   );
 
   const minDate = dateOf(min);
-  const hasValue = isLocal(value);
+  const maxDate = dateOf(max);
+  const hasValue = dateOnly ? isYmd(value) : isLocal(value);
   const date = hasValue ? dateOf(value) : "";
   const today = hydrated ? manilaToday() : "";
 
   function openPopover() {
-    const lowest = getMin?.() ?? "";
+    const lowest = (typeof getMin === "function" ? getMin() : getMin) ?? "";
+    const highest = (typeof getMax === "function" ? getMax() : getMax) ?? "";
     const start = date || dateOf(lowest) || manilaToday();
     setMin(lowest);
-    setFocus(start < dateOf(lowest) ? dateOf(lowest) : start);
+    setMax(highest);
+    setFocus(clamp(start, dateOf(lowest), dateOf(highest)));
     grab.current = true;
     setOpen(true);
   }
@@ -134,7 +152,7 @@ export function DateTimePicker({
 
   function moveTo(target: string) {
     grab.current = true;
-    setFocus(minDate && target < minDate ? minDate : target);
+    setFocus(clamp(target, minDate, maxDate));
   }
 
   function onGridKey(e: KeyboardEvent) {
@@ -163,12 +181,21 @@ export function DateTimePicker({
 
   function changeMonth(by: number) {
     grab.current = false;
-    const target = addMonths(focus, by);
-    setFocus(minDate && target < minDate ? minDate : target);
+    setFocus(clamp(addMonths(focus, by), minDate, maxDate));
+  }
+
+  function changeYear(year: number) {
+    grab.current = false;
+    setFocus(clamp(addMonths(focus, (year - viewY) * 12), minDate, maxDate));
   }
 
   function pickDay(day: string) {
-    if (minDate && day < minDate) return;
+    if ((minDate && day < minDate) || (maxDate && day > maxDate)) return;
+    if (dateOnly) {
+      onChange(day);
+      close(true);
+      return;
+    }
     let next = join(day, (hasValue && timeOf(value)) || defaultTime);
     if (next < min) next = min; // the earliest day only offers later times
     grab.current = true;
@@ -186,6 +213,15 @@ export function DateTimePicker({
       : TIME_SLOTS;
   const { y: viewY, m: viewM } = focus ? parseYmd(focus) : { y: 0, m: 0 };
   const atFirstMonth = !!minDate && monthKey(minDate) >= monthKey(focus);
+  const atLastMonth = !!maxDate && monthKey(maxDate) <= monthKey(focus);
+  // Year jump (date mode): the allowed range, or 100 years back and 30 ahead.
+  const thisYear = parseYmd(manilaToday()).y;
+  const firstYear = minDate ? parseYmd(minDate).y : thisYear - 100;
+  const lastYear = maxDate ? parseYmd(maxDate).y : thisYear + 30;
+  const years = Array.from(
+    { length: Math.max(lastYear, viewY) - Math.min(firstYear, viewY) + 1 },
+    (_, i) => Math.min(firstYear, viewY) + i,
+  );
   const describedIds = [describedBy, error ? errorId : ""]
     .filter(Boolean)
     .join(" ");
@@ -208,7 +244,13 @@ export function DateTimePicker({
         onClick={() => (open ? close(false) : openPopover())}
       >
         <span id={valueId} className="dtp-value" data-empty={!hasValue}>
-          {hasValue ? triggerLabel(value) : "Choose date and time"}
+          {hasValue
+            ? dateOnly
+              ? dateTriggerLabel(value)
+              : triggerLabel(value)
+            : dateOnly
+              ? "Choose date"
+              : "Choose date and time"}
         </span>
         <svg
           className="dtp-icon"
@@ -248,7 +290,7 @@ export function DateTimePicker({
       ) : (
         <noscript>
           <input
-            type="datetime-local"
+            type={dateOnly ? "date" : "datetime-local"}
             name={name}
             defaultValue={value}
             aria-label={label}
@@ -264,7 +306,7 @@ export function DateTimePicker({
             ref={popRef}
             className="dtp-pop"
             role="dialog"
-            aria-label={`${label}: choose date and time`}
+            aria-label={`${label}: choose ${dateOnly ? "date" : "date and time"}`}
             onKeyDown={onPopoverKey}
             onBlur={(e) => {
               const to = e.relatedTarget as Node | null;
@@ -300,7 +342,8 @@ export function DateTimePicker({
                 type="button"
                 className="dtp-nav"
                 aria-label="Next month"
-                onClick={() => changeMonth(1)}
+                aria-disabled={atLastMonth || undefined}
+                onClick={() => !atLastMonth && changeMonth(1)}
               >
                 <svg
                   viewBox="0 0 20 20"
@@ -317,6 +360,23 @@ export function DateTimePicker({
                 </svg>
               </button>
             </div>
+
+            {dateOnly && (
+              <div className="dtp-year">
+                <label htmlFor={yearId}>Year</label>
+                <select
+                  id={yearId}
+                  value={viewY}
+                  onChange={(e) => changeYear(+e.target.value)}
+                >
+                  {years.map((y) => (
+                    <option key={y} value={y}>
+                      {y}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             <table
               key={monthKey(focus)}
@@ -351,7 +411,9 @@ export function DateTimePicker({
                             data-today={day === today || undefined}
                             aria-label={dayLabel(day)}
                             aria-disabled={
-                              (!!minDate && day < minDate) || undefined
+                              (!!minDate && day < minDate) ||
+                              (!!maxDate && day > maxDate) ||
+                              undefined
                             }
                             aria-current={day === today ? "date" : undefined}
                             tabIndex={day === focus ? 0 : -1}
@@ -373,33 +435,35 @@ export function DateTimePicker({
               </tbody>
             </table>
 
-            <div className="dtp-time">
-              <label htmlFor={timeId}>Time</label>
-              <select
-                id={timeId}
-                value={hasValue ? timeOf(value) : ""}
-                disabled={!hasValue}
-                onChange={(e) => pickTime(e.target.value)}
-              >
-                {!hasValue && <option value="">Choose a day first</option>}
-                {slots.map((t) => (
-                  <option
-                    key={t}
-                    value={t}
-                    disabled={!!min && join(date, t) < min}
-                  >
-                    {timeLabel(t)}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                className="dtp-done"
-                onClick={() => close(true)}
-              >
-                Done
-              </button>
-            </div>
+            {!dateOnly && (
+              <div className="dtp-time">
+                <label htmlFor={timeId}>Time</label>
+                <select
+                  id={timeId}
+                  value={hasValue ? timeOf(value) : ""}
+                  disabled={!hasValue}
+                  onChange={(e) => pickTime(e.target.value)}
+                >
+                  {!hasValue && <option value="">Choose a day first</option>}
+                  {slots.map((t) => (
+                    <option
+                      key={t}
+                      value={t}
+                      disabled={!!min && join(date, t) < min}
+                    >
+                      {timeLabel(t)}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className="dtp-done"
+                  onClick={() => close(true)}
+                >
+                  Done
+                </button>
+              </div>
+            )}
           </div>
         </>
       )}

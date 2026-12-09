@@ -1,19 +1,52 @@
 import type { Metadata } from "next";
-import { Barlow_Condensed, Public_Sans } from "next/font/google";
+import localFont from "next/font/local";
 import "./globals.css";
+import { SwRegister } from "./sw-register";
 
-// Self-hosted at build time by next/font: no request to Google at run time.
-const barlowCondensed = Barlow_Condensed({
-  subsets: ["latin"],
-  weight: ["500", "600", "700"],
+// Self-hosted woff2 files in src/fonts (SIL OFL, see OFL.txt): no request to
+// Google at build or run time.
+const barlowCondensed = localFont({
+  src: [
+    {
+      path: "../fonts/barlow-condensed-latin-500-normal.woff2",
+      weight: "500",
+      style: "normal",
+    },
+    {
+      path: "../fonts/barlow-condensed-latin-600-normal.woff2",
+      weight: "600",
+      style: "normal",
+    },
+    {
+      path: "../fonts/barlow-condensed-latin-700-normal.woff2",
+      weight: "700",
+      style: "normal",
+    },
+  ],
+  display: "swap",
   variable: "--font-barlow-condensed",
 });
-const publicSans = Public_Sans({
-  subsets: ["latin"],
-  weight: ["400", "500", "600"],
+const publicSans = localFont({
+  src: [
+    {
+      path: "../fonts/public-sans-latin-400-normal.woff2",
+      weight: "400",
+      style: "normal",
+    },
+    {
+      path: "../fonts/public-sans-latin-500-normal.woff2",
+      weight: "500",
+      style: "normal",
+    },
+    {
+      path: "../fonts/public-sans-latin-600-normal.woff2",
+      weight: "600",
+      style: "normal",
+    },
+  ],
+  display: "swap",
   variable: "--font-public-sans",
 });
-import { SwRegister } from "./sw-register";
 
 export const metadata: Metadata = {
   title: { default: "YB Rental", template: "%s · YB Rental" },

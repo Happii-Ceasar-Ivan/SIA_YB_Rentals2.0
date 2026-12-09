@@ -18,9 +18,9 @@ Sources: SRS §1.3, §3, §4.1, §7 (UC-01..UC-08); endpoint drafts in `docs/web
 | guest        | Anyone not signed in   | —                                                                |
 | customer     | Renter                 | `/account/bookings` (or back to the booking step they came from) |
 | branch_staff | Desk agent, one branch | `/desk`                                                          |
-| fleet_admin  | Fleet / maintenance    | `/fleet-ops`                                                     |
+| fleet_admin  | Fleet / maintenance    | `/fleet-ops/vehicles`                                            |
 | owner_admin  | CEO, GM                | `/exec`                                                          |
-| it_admin     | IT                     | `/it/users`                                                      |
+| it_admin     | IT                     | `/admin/users`                                                   |
 
 Staff and admin roles sign in with TOTP (FR-AUTH-003). The role list and the staff member's branch come from `GET /api/v1/me` (assumption A-03).
 
@@ -95,32 +95,38 @@ Desk cases still to decide with the team (not in the SRS yet, so no route): walk
 
 ## 5. Fleet operations (impeccable builds, F5) — UC-05
 
-| Route                                  | Who         | Shows / does                                                         | Endpoint(s)                                                    | Status      | Req                      |
-| -------------------------------------- | ----------- | -------------------------------------------------------------------- | -------------------------------------------------------------- | ----------- | ------------------------ |
-| `/fleet-ops`                           | fleet_admin | Vehicles list (all branches): plate, class, branch, status, odometer | `GET /vehicles`                                                | DRAFT       | FR-FLEET-001             |
-| `/fleet-ops/vehicles/new`              | fleet_admin | Create vehicle                                                       | `POST /vehicles` (A-11)                                        | DRAFT       | FR-FLEET-002             |
-| `/fleet-ops/vehicles/[id]`             | fleet_admin | Edit, move branch, retire                                            | `PATCH /vehicles/{id}`                                         | DRAFT       | FR-FLEET-002             |
-| `/fleet-ops/pms`                       | fleet_admin | PMS board: OK / WARNING (≥ 28,000 km) / DUE (≥ 30,000 km, blocked)   | list: TBD (A-12); per vehicle `GET /vehicles/{id}/maintenance` | TBD / DRAFT | FR-MAINT-001, UC-05      |
-| `/fleet-ops/vehicles/[id]/maintenance` | fleet_admin | History + record a completed PMS (vehicle back to AVAILABLE)         | `GET` / `POST /vehicles/{id}/maintenance`                      | DRAFT       | FR-MAINT-002, UC-05      |
-| `/fleet-ops/damage`                    | fleet_admin | Damage reports list and follow-up                                    | TBD (A-13)                                                     | TBD         | FR-DMG-001, FR-NOTIF-002 |
+Status values: BUILT (mock) = screen built and tested against the mock only; the real stack was not run. All fleet routes are `fleet_admin` only (the shell sends other staff to `/staff`). `/fleet-ops` has no page of its own; the fleet_admin nav starts at `/fleet-ops/vehicles`.
+
+| Route                                  | Who         | Shows / does                                                                               | Endpoint(s)                                         | Status        | Req                      |
+| -------------------------------------- | ----------- | ------------------------------------------------------------------------------------------ | --------------------------------------------------- | ------------- | ------------------------ |
+| `/fleet-ops/vehicles`                  | fleet_admin | Vehicles list (all branches): plate, class, branch, status, odometer; filters              | `GET /vehicles`                                     | BUILT (mock)  | FR-FLEET-001             |
+| `/fleet-ops/vehicles/new`              | fleet_admin | Create vehicle (a repeated plate shows the server 409)                                     | `POST /vehicles` (A-11)                             | BUILT (mock)  | FR-FLEET-002             |
+| `/fleet-ops/vehicles/[id]`             | fleet_admin | Edit odometer, move branch (confirm), retire (confirm; server 409/422 shown; no un-retire) | `GET /vehicles` (row, A-48), `PATCH /vehicles/{id}` | BUILT (mock)  | FR-FLEET-002             |
+| `/fleet-ops/pms`                       | fleet_admin | PMS board: OK / WARNING (28,000 km) / DUE (30,000 km, blocked)                             | per vehicle `GET /vehicles/{id}/maintenance`        | BUILT (mock)  | FR-MAINT-001, UC-05      |
+| `/fleet-ops/vehicles/[id]/maintenance` | fleet_admin | History + record a completed PMS (vehicle back to AVAILABLE)                               | `GET` / `POST /vehicles/{id}/maintenance`           | BUILT (mock)  | FR-MAINT-002, UC-05      |
+| `/fleet-ops/damage`                    | fleet_admin | "Not available yet" page, no API call. List waits for B7 `GET /damage-reports` (A-47)      | none                                                | DEFERRED (B7) | FR-DMG-001, FR-NOTIF-002 |
 
 ## 6. Executive (impeccable + dataviz, F5) — UC-07
 
-| Route                 | Who         | Shows / does                                                                                                               | Endpoint(s)                                                                   | Status              | Req                   |
-| --------------------- | ----------- | -------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- | ------------------- | --------------------- |
-| `/exec`               | owner_admin | Dashboard: utilisation per branch and class vs the 55–80% band, revenue, bookings, overdue count, fleet status; CSV export | TBD (B5-3, A-14)                                                              | TBD                 | FR-RPT-001/002, UC-07 |
-| `/exec/rates`         | owner_admin | Rate cards, penalty rates, cross-branch fee matrix                                                                         | TBD (A-06)                                                                    | TBD                 | FR-ADM-003            |
-| `/exec/bookings/[id]` | owner_admin | Booking + invoice; fee waiver with a reason                                                                                | `GET /reservations/{id}`, `GET /invoices/{id}`, `POST /invoices/{id}/waivers` | LIVE / LIVE / DRAFT | FR-PAY-005            |
-| `/exec/audit`         | owner_admin | Audit log (read only)                                                                                                      | TBD (B6-2, A-15)                                                              | TBD                 | FR-ADM-002            |
+Owner screens beyond the dashboard were not built in F5: the owner has no fleet screen, rates are read-only for it_admin at `/admin/rates`, and the spec also lets owner_admin read the audit log but no owner audit screen exists (the audit route is `/admin/audit`, it_admin).
+
+| Route                 | Who         | Shows / does                                                                                                                        | Endpoint(s)                                                                      | Status       | Req                   |
+| --------------------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- | ------------ | --------------------- |
+| `/exec`               | owner_admin | Dashboard: utilisation vs the server's target band, revenue, bookings, overdue count, fleet status; CSV export (bookings, payments) | `GET /reports/dashboard`, `GET /reports/fleet-status`, `GET /reports/export.csv` | BUILT (mock) | FR-RPT-001/002, UC-07 |
+| `/exec/rates`         | owner_admin | Not built. Rates are read-only at `/admin/rates` (it_admin); owner rate edit (`PUT /rates`) not built                               | `PUT /rates` (B7)                                                                | NOT BUILT    | FR-ADM-003            |
+| `/exec/bookings/[id]` | owner_admin | Not built (fee waiver)                                                                                                              | `POST /invoices/{id}/waivers`                                                    | NOT BUILT    | FR-PAY-005            |
+| `/exec/audit`         | owner_admin | Not built; the audit log is at `/admin/audit` (it_admin)                                                                            | `GET /admin/audit`                                                               | NOT BUILT    | FR-ADM-002            |
 
 ## 7. IT admin (impeccable builds, F5) — UC-08
 
-| Route            | Who      | Shows / does                          | Endpoint(s)      | Status | Req               |
-| ---------------- | -------- | ------------------------------------- | ---------------- | ------ | ----------------- |
-| `/it/users`      | it_admin | Users, roles, staff branch assignment | TBD (A-16)       | TBD    | FR-ADM-001, UC-08 |
-| `/it/users/[id]` | it_admin | Edit roles / branch, disable          | TBD (A-16)       | TBD    | FR-ADM-001, UC-08 |
-| `/it/audit`      | it_admin | Audit log                             | TBD (B6-2, A-15) | TBD    | FR-ADM-002        |
-| `/it/dlq`        | it_admin | Dead-letter messages + replay         | TBD (B5-2, A-17) | TBD    | FR-NOTIF-003      |
+All routes are `it_admin` only. `/admin` redirects to `/admin/users`.
+
+| Route          | Who      | Shows / does                                                                                               | Endpoint(s)                                                                                                | Status       | Req               |
+| -------------- | -------- | ---------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- | ------------ | ----------------- |
+| `/admin/users` | it_admin | Staff list, create, role/branch change, disable, send password/TOTP reset link (side panel, confirm steps) | `GET/POST /admin/users`, `PATCH /admin/users/{id}`, `POST /admin/users/{id}/reset-password`, `/reset-totp` | BUILT (mock) | FR-ADM-001, UC-08 |
+| `/admin/audit` | it_admin | Audit log with filters (service, actor, action prefix, entity, dates) and paging                           | `GET /admin/audit`                                                                                         | BUILT (mock) | FR-ADM-002        |
+| `/admin/dlq`   | it_admin | Dead-letter queues, messages, replay (confirm; shows the server answer)                                    | `GET /admin/dlq`, `GET /admin/dlq/{queue}/messages`, `POST /admin/dlq/{queue}/replay`                      | BUILT (mock) | FR-NOTIF-003      |
+| `/admin/rates` | it_admin | Rate cards and drop-off matrix, read only                                                                  | `GET /rates`                                                                                               | BUILT (mock) | FR-ADM-003 (read) |
 
 ## 8. Shared
 
@@ -140,10 +146,10 @@ Desk cases still to decide with the team (not in the SRS yet, so no route): walk
 | UC-02 Release at the desk    | `/desk`, `/desk/release/[rentalId]`, `/desk/licences`                                                                         |
 | UC-03 Return                 | `/desk`, `/desk/return/[rentalId]`                                                                                            |
 | UC-04 Overdue (system)       | Shown on `/desk` (overdue list), `/account/bookings` and `/account/bookings/[id]` (status + server penalty); email is backend |
-| UC-05 Maintenance due        | `/fleet-ops/pms`, `/fleet-ops/vehicles/[id]/maintenance`; DUE vehicles disappear from `/search` (server)                      |
+| UC-05 Maintenance due        | `/fleet-ops/pms`, `/fleet-ops/vehicles/[id]/maintenance` (BUILT, mock); DUE vehicles disappear from `/search` (server)        |
 | UC-06 Cancel / extend        | `/account/bookings/[id]`                                                                                                      |
-| UC-07 Executive dashboard    | `/exec` (+ `/exec/rates`, `/exec/audit`)                                                                                      |
-| UC-08 Manage users and roles | `/it/users`, `/it/users/[id]`                                                                                                 |
+| UC-07 Executive dashboard    | `/exec` (BUILT, mock; `/exec/rates`, `/exec/audit` not built)                                                                 |
+| UC-08 Manage users and roles | `/admin/users` (BUILT, mock; edits happen in a side panel, no `[id]` page)                                                    |
 
 ## Assumptions referenced above
 

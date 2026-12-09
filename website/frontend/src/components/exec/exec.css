@@ -1,0 +1,263 @@
+/* Executive dashboard. DESIGN.md tokens only. Staff / Operate density, dark surface. */
+
+.exec-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--s-4);
+  padding: var(--s-4);
+  border-radius: var(--r-panel);
+  background: var(--pylon-face);
+  color: var(--ink);
+}
+
+.exec-branch {
+  display: grid;
+  gap: var(--s-1);
+  min-width: 14rem;
+}
+
+.exec-branch label {
+  color: var(--ink-muted);
+  font: 600 var(--type-field-label-size) / 1.2 var(--font-sign);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.exec-skeleton {
+  /* Footer-sized blocks below stay off the first screen until the report replaces this. */
+  min-height: 100svh;
+}
+
+.exec-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+  gap: var(--s-3);
+  margin: 0;
+}
+
+.exec-tile {
+  display: grid;
+  align-content: start;
+  gap: var(--s-1);
+  padding: var(--s-3);
+  border: 1px solid var(--seam);
+  border-radius: var(--r-control);
+  background: var(--asphalt);
+}
+
+.exec-tile dt {
+  color: var(--on-dark-muted);
+  font: 600 var(--type-small-size) / 1.2 var(--font-sign);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.exec-tile dd {
+  display: grid;
+  gap: var(--s-1);
+  margin: 0;
+  color: var(--sodium-amber);
+  font: 700 1.6rem / 1 var(--font-sign);
+  font-variant-numeric: tabular-nums;
+}
+
+.exec-tile dd span {
+  color: var(--on-dark-muted);
+  font: 400 var(--type-small-size) / 1.2 var(--font-body);
+}
+
+.exec-summary {
+  max-width: 70ch;
+}
+
+.exec-chart {
+  overflow-x: auto;
+  padding: var(--s-3);
+  border: 1px solid var(--seam);
+  border-radius: var(--r-control);
+  background: var(--asphalt-panel);
+}
+
+/* Below 640px the labels would shrink under 8px; scroll the chart instead (the data table follows). */
+.exec-chart:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.exec-svg {
+  display: block;
+  width: 100%;
+  min-width: 640px;
+  height: auto;
+  max-width: 44rem;
+}
+
+.exec-text {
+  fill: var(--on-dark);
+  font: 600 13px / 1 var(--font-body);
+  font-variant-numeric: tabular-nums;
+}
+
+.exec-text-muted {
+  fill: var(--on-dark-muted);
+  font-weight: 400;
+  font-size: 11px;
+}
+
+.exec-text-target {
+  fill: var(--lane-green-lit);
+}
+
+.exec-text-value {
+  fill: var(--on-dark);
+}
+
+.exec-axis {
+  stroke: var(--on-dark-muted);
+  stroke-width: 1;
+}
+
+.exec-band-line {
+  stroke: var(--lane-green-lit);
+  stroke-width: 1;
+}
+
+.exec-band-edge {
+  stroke: var(--lane-green-lit);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 3;
+}
+
+.exec-bar {
+  fill: var(--sodium-amber);
+}
+
+/* Fleet status: a solid backing, a pattern on top, an outline, and a number. */
+.exec-seg-edge {
+  stroke: var(--on-dark-muted);
+  stroke-width: 1;
+}
+.exec-seg-AVAILABLE {
+  fill: var(--lane-green-lit);
+}
+.exec-seg-RESERVED {
+  fill: var(--on-dark-muted);
+}
+.exec-seg-RENTED {
+  fill: var(--sodium-amber);
+}
+.exec-seg-MAINTENANCE {
+  fill: var(--amber-unlit);
+}
+.exec-seg-OVERDUE {
+  fill: var(--signal-red);
+}
+.exec-seg-RETIRED {
+  fill: var(--seam);
+}
+
+.exec-pat-line {
+  stroke: var(--ink);
+  stroke-width: 1.5;
+}
+.exec-pat-RETIRED {
+  stroke: var(--on-dark-muted);
+}
+.exec-pat-dot {
+  fill: var(--ink);
+}
+
+.exec-seg-num {
+  paint-order: stroke;
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
+.exec-seg-num-AVAILABLE {
+  fill: var(--ink);
+  stroke: var(--lane-green-lit);
+}
+.exec-seg-num-RESERVED {
+  fill: var(--ink);
+  stroke: var(--on-dark-muted);
+}
+.exec-seg-num-RENTED {
+  fill: var(--ink);
+  stroke: var(--sodium-amber);
+}
+.exec-seg-num-MAINTENANCE {
+  fill: var(--ink);
+  stroke: var(--amber-unlit);
+}
+.exec-seg-num-OVERDUE {
+  fill: var(--white);
+  stroke: var(--signal-red);
+}
+.exec-seg-num-RETIRED {
+  fill: var(--on-dark);
+  stroke: var(--seam);
+}
+
+.exec-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2) var(--s-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--on-dark);
+  font-size: var(--type-small-size);
+}
+.exec-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+.exec-swatch {
+  width: 20px;
+  height: 14px;
+}
+
+.exec-details {
+  /* A details element is a grid here; without this its one column grows to the table width. */
+  grid-template-columns: minmax(0, 1fr);
+}
+.exec-details summary {
+  min-height: var(--target-min);
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  font: 600 var(--type-sign-label-size) / 1.1 var(--font-sign);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.exec-details[open] > summary {
+  margin-bottom: var(--s-3);
+}
+
+.exec-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-3);
+}
+.exec-export-msg {
+  min-height: 1.5em;
+}
+.exec-export-msg p {
+  margin: 0;
+  color: var(--lane-green-lit);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .exec-svg {
+    animation: exec-in 240ms var(--ease-out);
+  }
+  @keyframes exec-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+}

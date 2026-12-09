@@ -136,7 +136,7 @@ function lineLabel(line: QuoteLine): { label: string; note?: string } {
 
 export function Skeleton() {
   return (
-    <div aria-busy="true" className="vd-grid">
+    <div aria-busy="true" className="vd-grid vd-skeleton">
       <p role="status" className="bs-hidden">
         Loading your price
       </p>

@@ -113,6 +113,31 @@
   cursor: default;
 }
 
+/* ---------- year jump (date mode) ---------- */
+.dtp-year {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  margin-bottom: var(--s-2);
+}
+.dtp-year label {
+  font: 600 var(--type-field-label-size) / 1.2 var(--font-sign);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+}
+.dtp-year select {
+  flex: 1;
+  min-width: 0;
+  min-height: var(--target-min);
+  padding: 9px 10px;
+  background: var(--white);
+  color: var(--ink);
+  border: 1px solid var(--control-edge);
+  border-radius: var(--r-control);
+  font: 500 1rem / 1.3 var(--font-body);
+}
+
 /* ---------- month grid ---------- */
 .dtp-grid {
   width: 100%;

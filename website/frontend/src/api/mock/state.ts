@@ -5,6 +5,7 @@ import type {
   InvoiceLine,
   PhotoAngle,
   RentalStatus,
+  AuditService,
   DlqQueue,
   ReservationStatus,
   Vehicle,
@@ -72,6 +73,19 @@ export interface DlqRec {
   body: unknown;
 }
 
+/** One audit row (F5). Never holds a password, token or setup link. */
+export interface AuditRec {
+  service: AuditService;
+  id: number;
+  at: string;
+  actor_id: string | null;
+  actor_role: string | null;
+  action: string;
+  entity: string;
+  entity_id: string | null;
+  detail: Record<string, unknown>;
+}
+
 export interface StoredResponse {
   hash: string;
   status: number;
@@ -87,6 +101,9 @@ export interface MockState {
   maintenance: MaintenanceRec[];
   /** Dead-letter messages (B5). Replaying one removes it. */
   dlq: DlqRec[];
+  /** Audit rows of all services (F5). Staff-account changes append to it. */
+  audit: AuditRec[];
+  nextAuditId: number;
   idempotency: Map<string, StoredResponse>;
   /** User the (mock) refresh cookie belongs to. */
   refreshUserId: string | null;
@@ -164,6 +181,76 @@ function seedDlq(): DlqRec[] {
   ];
 }
 
+function seedAudit(): AuditRec[] {
+  const row = (
+    id: number,
+    service: AuditService,
+    at: string,
+    actor_id: string,
+    actor_role: string,
+    action: string,
+    entity: string,
+    entity_id: string | null,
+    detail: Record<string, unknown>,
+  ): AuditRec => ({
+    service,
+    id,
+    at,
+    actor_id,
+    actor_role,
+    action,
+    entity,
+    entity_id,
+    detail,
+  });
+  return [
+    row(
+      1,
+      "customer",
+      "2026-12-02T10:15:00+08:00",
+      "u-staff-1",
+      "branch_staff",
+      "licence.verify",
+      "licence",
+      "lic-1",
+      { result: "VERIFIED" },
+    ),
+    row(
+      2,
+      "fleet",
+      "2026-12-02T14:30:00+08:00",
+      "u-fleet-1",
+      "fleet_admin",
+      "vehicle.update",
+      "vehicle",
+      "11",
+      { status: { before: "AVAILABLE", after: "MAINTENANCE" } },
+    ),
+    row(
+      3,
+      "billing",
+      "2026-12-03T09:05:00+08:00",
+      "u-owner-1",
+      "owner_admin",
+      "invoice.waiver",
+      "invoice",
+      null,
+      { amount: 50000, reason: "[removed]" },
+    ),
+    row(
+      4,
+      "notification",
+      "2026-12-03T16:40:00+08:00",
+      "u-it-1",
+      "it_admin",
+      "dlq.replay",
+      "dlq_message",
+      "notification.send:mock-0000",
+      { queue: "notification.dlq" },
+    ),
+  ];
+}
+
 let clock: (() => number) | null = null;
 let state: MockState = build();
 
@@ -180,13 +267,15 @@ function build(): MockState {
         id: 1,
         vehicle_id: 11,
         kind: "PMS",
-        odometer_km: 22050,
+        odometer_km: 12000,
         notes: "Oil and filter change.",
         recorded_by: "u-fleet-1",
         performed_at: "2026-05-02T10:00:00+08:00",
       },
     ],
     dlq: seedDlq(),
+    audit: seedAudit(),
+    nextAuditId: 100,
     idempotency: new Map(),
     refreshUserId: null,
     csrf: null,
@@ -262,6 +351,8 @@ function loadStored(): MockState | null {
     return {
       ...v,
       dlq: v.dlq ?? seedDlq(), // older stored tabs have none
+      audit: v.audit ?? seedAudit(),
+      nextAuditId: v.nextAuditId ?? 100,
       reservations: new Map(v.reservations),
       invoices: new Map(v.invoices),
       rentals: new Map(v.rentals),

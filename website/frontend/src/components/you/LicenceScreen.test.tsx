@@ -2,6 +2,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, ApiProblem, type Me } from "@/api";
+import { pickDate } from "@/test/pick-datetime";
 import { LicenceScreen } from "./LicenceScreen";
 
 const h = vi.hoisted(() => ({
@@ -104,7 +105,7 @@ describe("LicenceScreen", () => {
     const user = await openForm("/book/review");
     await user.upload(screen.getByLabelText(/Photo of the licence/), photo());
     await user.type(screen.getByLabelText("Licence number"), "D01-23-000099");
-    await user.type(screen.getByLabelText("Expiry date"), "2031-05-01");
+    await pickDate(user, "Expiry date", "2031-05-01");
     await user.click(screen.getByRole("button", { name: "Upload licence" }));
     expect(presign).toHaveBeenCalledWith({
       kind: "licence",
@@ -148,7 +149,7 @@ describe("LicenceScreen", () => {
     const user = await openForm();
     await user.upload(screen.getByLabelText(/Photo of the licence/), photo());
     await user.type(screen.getByLabelText("Licence number"), "D01-23-000099");
-    await user.type(screen.getByLabelText("Expiry date"), "2020-01-01");
+    await pickDate(user, "Expiry date", "2020-01-01");
     await user.click(screen.getByRole("button", { name: "Upload licence" }));
     expect(
       await screen.findByText(
@@ -172,7 +173,7 @@ describe("LicenceScreen", () => {
     const user = await openForm();
     await user.upload(screen.getByLabelText(/Photo of the licence/), photo());
     await user.type(screen.getByLabelText("Licence number"), "D01-23-000099");
-    await user.type(screen.getByLabelText("Expiry date"), "2031-05-01");
+    await pickDate(user, "Expiry date", "2031-05-01");
     await user.click(screen.getByRole("button", { name: "Upload licence" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("on our side");
     await user.click(screen.getByRole("button", { name: "Upload licence" }));

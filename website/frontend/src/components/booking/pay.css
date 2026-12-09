@@ -172,6 +172,11 @@
   text-transform: uppercase;
 }
 
+.py-loading {
+  /* Tall enough that the footer starts below the first screen: when the real page
+     replaces this, nothing visible moves. */
+  min-height: 100svh;
+}
 .py-skeleton {
   display: grid;
   gap: var(--s-3);
