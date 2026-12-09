@@ -36,9 +36,14 @@ export function GantryNav() {
   async function logOut() {
     setSigningOut(true);
     setSignOutError(false);
-    try { await signOut(); router.replace("/login"); }
-    catch { setSignOutError(true); }
-    finally { setSigningOut(false); }
+    try {
+      await signOut();
+      router.replace("/login");
+    } catch {
+      setSignOutError(true);
+    } finally {
+      setSigningOut(false);
+    }
   }
   useEffect(() => {
     if (!open) return;
@@ -82,14 +87,53 @@ export function GantryNav() {
           );
         })}
       </ul>
-      {status === "unknown" && <span className="gantry-session-status" role="status">Checking session…</span>}
-      {status === "anonymous" && <Link className="gantry-login" href="/login" aria-current={pathname === "/login" ? "page" : undefined}>Log in</Link>}
-      {status === "authenticated" && user?.role === "customer" && <>
-        <Link className="gantry-login" href="/account">Account</Link>
-        <button className="gantry-logout" type="button" disabled={signingOut} onClick={() => void logOut()}>{signingOut ? "Signing out…" : "Sign out"}</button>
-      </>}
-      {status === "authenticated" && user?.role !== "customer" && <Link className="gantry-login" href="/staff">Staff workspace</Link>}
-      {signOutError && <div className="gantry-session-error" role="alert"><span>We couldn&apos;t confirm sign-out.</span><button className="gantry-logout" type="button" disabled={signingOut} onClick={() => void logOut()}>Try again</button></div>}
+      {status === "unknown" && (
+        <span className="gantry-session-status" role="status">
+          Checking session…
+        </span>
+      )}
+      {status === "anonymous" && (
+        <Link
+          className="gantry-login"
+          href="/login"
+          aria-current={pathname === "/login" ? "page" : undefined}
+        >
+          Log in
+        </Link>
+      )}
+      {status === "authenticated" && user?.role === "customer" && (
+        <>
+          <Link className="gantry-login" href="/account">
+            Account
+          </Link>
+          <button
+            className="gantry-logout"
+            type="button"
+            disabled={signingOut}
+            onClick={() => void logOut()}
+          >
+            {signingOut ? "Signing out…" : "Sign out"}
+          </button>
+        </>
+      )}
+      {status === "authenticated" && user?.role !== "customer" && (
+        <Link className="gantry-login" href="/staff">
+          Staff workspace
+        </Link>
+      )}
+      {signOutError && (
+        <div className="gantry-session-error" role="alert">
+          <span>We couldn&apos;t confirm sign-out.</span>
+          <button
+            className="gantry-logout"
+            type="button"
+            disabled={signingOut}
+            onClick={() => void logOut()}
+          >
+            Try again
+          </button>
+        </div>
+      )}
     </nav>
   );
 }

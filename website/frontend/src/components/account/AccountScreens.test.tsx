@@ -4,7 +4,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, ApiProblem } from "@/api";
 import { invoice, reservation } from "@/components/booking/test-fixtures";
 import { pickDate, pickDateTime } from "@/test/pick-datetime";
-import { AccountProfileScreen, BookingDetailScreen, BookingsScreen, LicenceAccountScreen } from "./AccountScreens";
+import {
+  AccountProfileScreen,
+  BookingDetailScreen,
+  BookingsScreen,
+  LicenceAccountScreen,
+} from "./AccountScreens";
 
 const h = vi.hoisted(() => ({
   session: {
@@ -21,70 +26,174 @@ vi.mock("@/api/session/useSession", () => ({
   useSession: () => h.session,
 }));
 
-beforeEach(() => { h.session = { status: "authenticated", user: { id: "customer-1", role: "customer" }, signOut: undefined }; });
+beforeEach(() => {
+  h.session = {
+    status: "authenticated",
+    user: { id: "customer-1", role: "customer" },
+    signOut: undefined,
+  };
+});
 afterEach(() => vi.restoreAllMocks());
 
 describe("account booking screens", () => {
   it("loads the customer profile and licence status from /me", async () => {
     vi.spyOn(api, "me").mockResolvedValue({
-      user_id: "customer-1", email: "ana@example.test", role: "customer",
-      branch: null, name: "Ana Reyes", mobile: "09171234567", address: null,
-      mfa_enabled: false, licence: { id: "lic-1", status: "REJECTED", expiry: "2030-01-01", reason: "Photo is unclear." },
+      user_id: "customer-1",
+      email: "ana@example.test",
+      role: "customer",
+      branch: null,
+      name: "Ana Reyes",
+      mobile: "09171234567",
+      address: null,
+      mfa_enabled: false,
+      licence: {
+        id: "lic-1",
+        status: "REJECTED",
+        expiry: "2030-01-01",
+        reason: "Photo is unclear.",
+      },
     });
     render(<AccountProfileScreen />);
     expect(await screen.findByText("Ana Reyes")).toBeInTheDocument();
     expect(screen.getByText(/reason: photo is unclear/i)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /update licence/i })).toHaveAttribute("href", "/account/licence");
+    expect(
+      screen.getByRole("link", { name: /update licence/i }),
+    ).toHaveAttribute("href", "/account/licence");
   });
 
   it("uploads a replacement licence and refreshes its server status", async () => {
     const user = userEvent.setup();
-    const profile = { user_id: "customer-1", email: "ana@example.test", role: "customer" as const,
-      branch: null, name: "Ana Reyes", mobile: "09171234567", address: null, mfa_enabled: false,
-      licence: { id: "lic-1", status: "REJECTED", expiry: "2030-01-01", reason: "Photo is unclear." } };
-    vi.spyOn(api, "me").mockResolvedValueOnce(profile).mockResolvedValue({ ...profile, licence: { id: "lic-2", status: "PENDING", expiry: "2031-01-01", reason: null } });
-    vi.spyOn(api, "presignUpload").mockResolvedValue({ url: "https://uploads.example.test/", fields: {}, key: "licence/mock-key", expires_in: 300 });
-    vi.spyOn(api, "submitLicence").mockResolvedValue({ id: "lic-2", status: "PENDING" });
+    const profile = {
+      user_id: "customer-1",
+      email: "ana@example.test",
+      role: "customer" as const,
+      branch: null,
+      name: "Ana Reyes",
+      mobile: "09171234567",
+      address: null,
+      mfa_enabled: false,
+      licence: {
+        id: "lic-1",
+        status: "REJECTED",
+        expiry: "2030-01-01",
+        reason: "Photo is unclear.",
+      },
+    };
+    vi.spyOn(api, "me")
+      .mockResolvedValueOnce(profile)
+      .mockResolvedValue({
+        ...profile,
+        licence: {
+          id: "lic-2",
+          status: "PENDING",
+          expiry: "2031-01-01",
+          reason: null,
+        },
+      });
+    vi.spyOn(api, "presignUpload").mockResolvedValue({
+      url: "https://uploads.example.test/",
+      fields: {},
+      key: "licence/mock-key",
+      expires_in: 300,
+    });
+    vi.spyOn(api, "submitLicence").mockResolvedValue({
+      id: "lic-2",
+      status: "PENDING",
+    });
     render(<LicenceAccountScreen />);
     await screen.findByText(/reason: photo is unclear/i);
-    await user.upload(screen.getByLabelText(/photo of the licence/i), new File(["image"], "licence.jpg", { type: "image/jpeg" }));
+    await user.upload(
+      screen.getByLabelText(/photo of the licence/i),
+      new File(["image"], "licence.jpg", { type: "image/jpeg" }),
+    );
     await user.type(screen.getByLabelText("Licence number"), "D01-23-000777");
     await pickDate(user, "Expiry date", "2031-01-01");
     await user.click(screen.getByRole("button", { name: /upload licence/i }));
     expect(await screen.findByText(/pending review/i)).toBeInTheDocument();
-    expect(api.submitLicence).toHaveBeenCalledWith({ number: "D01-23-000777", expiry: "2031-01-01", image_key: "licence/mock-key" });
+    expect(api.submitLicence).toHaveBeenCalledWith({
+      number: "D01-23-000777",
+      expiry: "2031-01-01",
+      image_key: "licence/mock-key",
+    });
     await waitFor(() => expect(api.me).toHaveBeenCalledTimes(2));
   });
 
   it("cancels a confirmed booking and displays the server fee status", async () => {
     const user = userEvent.setup();
     const booking = reservation({ status: "CONFIRMED", hold_expires_at: null });
-    vi.spyOn(api, "reservation").mockResolvedValueOnce(booking).mockResolvedValue(reservation({ ...booking, status: "CANCELLED", cancel_reason: "CUSTOMER" }));
+    vi.spyOn(api, "reservation")
+      .mockResolvedValueOnce(booking)
+      .mockResolvedValue(
+        reservation({
+          ...booking,
+          status: "CANCELLED",
+          cancel_reason: "CUSTOMER",
+        }),
+      );
     vi.spyOn(api, "invoice").mockResolvedValue(invoice({ status: "PAID" }));
-    vi.spyOn(api, "cancelReservation").mockResolvedValue({ reservation_id: booking.id, status: "CANCELLED", cancel_reason: "CUSTOMER", previous_status: "CONFIRMED", cancellation_fee: 0, cancellation_fee_status: "OPEN" });
+    vi.spyOn(api, "cancelReservation").mockResolvedValue({
+      reservation_id: booking.id,
+      status: "CANCELLED",
+      cancel_reason: "CUSTOMER",
+      previous_status: "CONFIRMED",
+      cancellation_fee: 0,
+      cancellation_fee_status: "OPEN",
+    });
     render(<BookingDetailScreen id={booking.id} />);
     await screen.findByText("Status: Confirmed.");
     await user.click(screen.getByRole("button", { name: /cancel booking/i }));
     expect(api.cancelReservation).not.toHaveBeenCalled();
-    await user.click(screen.getByRole("button", { name: "Confirm cancellation" }));
-    expect(await screen.findByText(/cancellation fee: php 0.*open/i)).toBeInTheDocument();
+    await user.click(
+      screen.getByRole("button", { name: "Confirm cancellation" }),
+    );
+    expect(
+      await screen.findByText(/cancellation fee: php 0.*open/i),
+    ).toBeInTheDocument();
     expect(api.cancelReservation).toHaveBeenCalledWith(booking.id);
-    expect(await screen.findByText(/status updated: cancelled/i)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/status updated: cancelled/i),
+    ).toBeInTheDocument();
   });
 
   it("explains a rejected licence upload with safe corrective guidance", async () => {
     const user = userEvent.setup();
-    const profile = { user_id: "customer-1", email: "ana@example.test", role: "customer" as const, branch: null, name: "Ana", mobile: null, address: null, mfa_enabled: false, licence: null };
+    const profile = {
+      user_id: "customer-1",
+      email: "ana@example.test",
+      role: "customer" as const,
+      branch: null,
+      name: "Ana",
+      mobile: null,
+      address: null,
+      mfa_enabled: false,
+      licence: null,
+    };
     vi.spyOn(api, "me").mockResolvedValue(profile);
-    vi.spyOn(api, "presignUpload").mockResolvedValue({ url: "https://uploads.example.test/", fields: {}, key: "licence/mock-key", expires_in: 300 });
-    vi.spyOn(api, "submitLicence").mockRejectedValue(new ApiProblem({ type: "about:blank", title: "Invalid request", status: 422 }));
+    vi.spyOn(api, "presignUpload").mockResolvedValue({
+      url: "https://uploads.example.test/",
+      fields: {},
+      key: "licence/mock-key",
+      expires_in: 300,
+    });
+    vi.spyOn(api, "submitLicence").mockRejectedValue(
+      new ApiProblem({
+        type: "about:blank",
+        title: "Invalid request",
+        status: 422,
+      }),
+    );
     render(<LicenceAccountScreen />);
     await screen.findByText(/status: not uploaded/i);
-    await user.upload(screen.getByLabelText(/photo of the licence/i), new File(["image"], "licence.jpg", { type: "image/jpeg" }));
+    await user.upload(
+      screen.getByLabelText(/photo of the licence/i),
+      new File(["image"], "licence.jpg", { type: "image/jpeg" }),
+    );
     await user.type(screen.getByLabelText("Licence number"), "D01-23-000777");
     await pickDate(user, "Expiry date", "2031-01-01");
     await user.click(screen.getByRole("button", { name: /upload licence/i }));
-    expect(await screen.findByText(/check the number, expiry date and image/i)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/check the number, expiry date and image/i),
+    ).toBeInTheDocument();
   });
 
   it("sends the requested extension time and displays the server charge status", async () => {
@@ -114,23 +223,52 @@ describe("account booking screens", () => {
   it("shows a customer sign-out action on the account page", async () => {
     const signOut = vi.fn().mockResolvedValue(undefined);
     h.session = { ...h.session, signOut };
-    vi.spyOn(api, "me").mockResolvedValue({ user_id: "customer-1", email: "ana@example.test", role: "customer", branch: null, name: "Ana Reyes", mobile: null, address: null, mfa_enabled: false, licence: null });
+    vi.spyOn(api, "me").mockResolvedValue({
+      user_id: "customer-1",
+      email: "ana@example.test",
+      role: "customer",
+      branch: null,
+      name: "Ana Reyes",
+      mobile: null,
+      address: null,
+      mfa_enabled: false,
+      licence: null,
+    });
     render(<AccountProfileScreen />);
     await screen.findByText("Ana Reyes");
-    await userEvent.setup().click(screen.getByRole("button", { name: /sign out/i }));
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: /sign out/i }));
     await waitFor(() => expect(signOut).toHaveBeenCalledOnce());
   });
   it("keeps the sign-out failure visible and allows a retry", async () => {
     const user = userEvent.setup();
-    const signOut = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue(undefined);
+    const signOut = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValue(undefined);
     h.session = { ...h.session, signOut };
-    vi.spyOn(api, "me").mockResolvedValue({ user_id: "customer-1", email: "ana@example.test", role: "customer", branch: null, name: "Ana Reyes", mobile: null, address: null, mfa_enabled: false, licence: null });
+    vi.spyOn(api, "me").mockResolvedValue({
+      user_id: "customer-1",
+      email: "ana@example.test",
+      role: "customer",
+      branch: null,
+      name: "Ana Reyes",
+      mobile: null,
+      address: null,
+      mfa_enabled: false,
+      licence: null,
+    });
     render(<AccountProfileScreen />);
     await screen.findByText("Ana Reyes");
     await user.click(screen.getByRole("button", { name: /sign out/i }));
-    expect(await screen.findByText(/try again to end the server session/i)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/try again to end the server session/i),
+    ).toBeInTheDocument();
     expect(router.replace).not.toHaveBeenCalled();
-    await user.click(screen.getByRole("button", { name: /try sign-out again/i }));
+    await user.click(
+      screen.getByRole("button", { name: /try sign-out again/i }),
+    );
     await waitFor(() => expect(signOut).toHaveBeenCalledTimes(2));
     expect(router.replace).toHaveBeenCalledWith("/login");
   });
