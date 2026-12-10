@@ -109,6 +109,7 @@ services:
       RL_QUOTE_PER_MIN: ${RL_QUOTE_PER_MIN:-60}
       RL_BOOKING_USER_PER_MIN: ${RL_BOOKING_USER_PER_MIN:-10}
       RL_BOOKING_IP_PER_MIN: ${RL_BOOKING_IP_PER_MIN:-60}
+      RL_DESK_LOOKUP_USER_PER_MIN: ${RL_DESK_LOOKUP_USER_PER_MIN:-30}
     depends_on:
       redis: { condition: service_healthy }
       rental: { condition: service_healthy }
@@ -128,6 +129,7 @@ services:
       DATABASE_URL: postgresql://booking_svc:${BOOKING_DB_PASSWORD}@postgres:5432/${POSTGRES_DB}
       BILLING_URL: http://billing:8002
       FLEET_URL: http://fleet:8006
+      CUSTOMER_URL: http://customer:8005       # B7-4: desk lookup asks customer for names (internal key)
       BOOKING_HOLD_MINUTES: ${BOOKING_HOLD_MINUTES:-15}
     depends_on:
       <<: *appdeps
@@ -266,6 +268,10 @@ services:
       <<: *appenv
       PORT: "8005"
       DATABASE_URL: postgresql://customer_svc:${CUSTOMER_DB_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      BOOKING_URL: http://booking:8001          # B7-6a: data export asks these services for the customer's own rows
+      BILLING_URL: http://billing:8002
+      RENTAL_URL: http://rental:8007
+      NOTIFICATION_URL: http://notification:8004
       JWT_PRIVATE_KEY: ${JWT_PRIVATE_KEY}
       JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
       FIELD_ENC_KEY: ${FIELD_ENC_KEY}

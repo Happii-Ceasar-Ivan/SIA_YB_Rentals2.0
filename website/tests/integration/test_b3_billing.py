@@ -111,7 +111,8 @@ def _invoice_body(**over):
     v, s, e = free_window()
     vehicle = psql(f"SELECT vehicle_class || ',' || branch FROM booking.vehicles WHERE id = {v}").split(",")
     rate = httpx.get(f"{GW}/api/v1/rates").json()
-    daily = {c["vehicle_class"]: c["daily_rate"] for c in rate["classes"]}[vehicle[0]]
+    daily = next(x["daily_rate"] for c in rate["classes"] if c["vehicle_class"] == vehicle[0]
+                 for x in c["rates"] if x["branch"] == vehicle[1])       # B7: priced at the pickup branch
     body = {"reservation_id": str(uuid.uuid4()), "amount": str(daily * 3), "customer_id": "cust-b3",
             "branch": vehicle[1], "return_branch": vehicle[1], "vehicle_class": vehicle[0],
             "start": s.isoformat(), "end": e.isoformat()}
@@ -384,6 +385,17 @@ def test_penalty_line_is_computed_by_billing(cust):
     hourly = {"ECONOMY_SEDAN": 150, "FAMILY_SUV": 300, "PREMIUM_VAN": 450}[vclass]
     assert line["quantity"] == 3 and line["amount"] == 3 * hourly           # BR2: hours rounded up
     assert invoice(res["invoice_id"]).json()["amount"] == res["amount"] + 3 * hourly
+
+
+def test_penalty_with_unknown_rate_is_422_not_500(cust):
+    res = reserve(cust)
+    inv = res["invoice_id"]
+    psql(f"UPDATE billing.invoice_lines SET details = jsonb_set(details, '{{vehicle_class}}', '\"NO_SUCH_CLASS\"') "
+         f"WHERE invoice_id = '{inv}' AND code = 'RENTAL'")
+    r = httpx.post(f"{BILLING}/internal/v1/invoices/{inv}/lines", json={"code": "PENALTY", "hours_late": 1},
+                   timeout=10)
+    assert r.status_code == 422 and r.json()["title"] == "Unknown vehicle class", r.text
+    assert psql(f"SELECT count(*) FROM billing.invoice_lines WHERE invoice_id = '{inv}' AND code = 'PENALTY'") == "0"
 
 
 def test_owner_admin_waives_a_fee_with_reason_and_audit(cust, owner):

@@ -26,7 +26,7 @@ from typing import Literal
 
 import asyncpg
 import httpx
-from fastapi import Depends, FastAPI, Header, Request
+from fastapi import Depends, FastAPI, Header, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
@@ -36,6 +36,7 @@ from shared.internal_guard import InternalKeyMiddleware
 from shared.internal_key import key_from_env
 from shared.authz import BadIdentity, identity
 from shared.audit_read import AuditQuery, read_audit
+from shared import privacy
 from shared.common import create_pool, problem
 from shared.consume import consume_with_dlq
 from shared.events import EventBus
@@ -79,6 +80,29 @@ class ReturnIn(BaseModel):
     return_branch: Branch
     photos: list[PhotoIn] = Field(max_length=12)
     damage: DamageIn | None = None
+
+
+Severity = Literal["MINOR", "MODERATE", "SEVERE"]
+
+
+class DamageReportRow(BaseModel):
+    id: str
+    rental_id: str
+    vehicle_id: int
+    plate: str
+    vehicle_class: str
+    severity: Severity
+    notes: str
+    return_branch: Branch
+    photo_count: int
+    created_at: datetime
+
+
+class DamageReportPage(BaseModel):
+    items: list[DamageReportRow]
+    total: int
+    limit: int
+    offset: int
 
 
 class PresignIn(BaseModel):
@@ -157,6 +181,18 @@ async def _invoice_status(invoice_id: str):
     return await jobs.billing_invoice_status(state["billing"], invoice_id)
 
 
+async def on_customer_deleted(payload: dict, routing_key: str) -> None:
+    """B7-6c (RA 10173): customer.deletion.requested -> rentals of that customer carry the placeholder id.
+    Damage reports and photos have no customer column and stay as they are. Idempotent."""
+    cid = privacy.deletion_event_customer(payload)
+    async with state["pool"].acquire() as conn:
+        async with conn.transaction():
+            n = int((await conn.execute("UPDATE rental.rentals SET customer_id = $2 WHERE customer_id = $1",
+                                        cid, privacy.DELETED_CUSTOMER_ID)).split()[-1])
+            if n > 0:
+                await _audit(conn, "system", privacy.AUDIT_ACTION, cid, {"rows": n, "message_id": payload.get("event_id")})
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     state["pool"] = await create_pool()
@@ -172,6 +208,7 @@ async def lifespan(app: FastAPI):
     state["relay"].start()
     await consume_with_dlq(bus, "rental.booking.q",
                            ["booking.confirmed", "booking.extended", "booking.cancelled"], on_booking_event)
+    await consume_with_dlq(bus, "rental.customer.q", [privacy.QUEUE_BINDING], on_customer_deleted)
     yield
     await state["relay"].stop()
     for name in ("customer", "billing", "fleet", "booking"):
@@ -208,6 +245,38 @@ async def internal_audit(request: Request, q: AuditQuery = Depends()):
     if not identity(request).internal:
         return problem(403, "Forbidden")
     return await read_audit(state["pool"], "rental", q)
+
+
+# ---- B7-6: privacy export and summary (service-internal; read-only) ----------------------------------------------
+@app.get("/internal/v1/customers/{customer_id}/privacy-export")
+async def privacy_export(customer_id: uuid.UUID, request: Request):
+    """B7-6a: this customer's rentals (with the damage report, if any) for the data export (at most 1000, newest
+    first). Internal only: any identity headers -> 403. No plate, odometer, photos or staff ids."""
+    if not identity(request).internal:
+        return problem(403, "Forbidden")
+    rows = await state["pool"].fetch(
+        """SELECT r.id, r.reservation_id, r.status, r.released_at, r.returned_at, r.return_branch, r.hours_late,
+                  d.severity, d.notes
+           FROM rental.rentals r LEFT JOIN rental.damage_reports d ON d.rental_id = r.id
+           WHERE r.customer_id = $1 ORDER BY r.created_at DESC LIMIT $2""", str(customer_id), privacy.FETCH_LIMIT)
+    kept, cut = privacy.cap(rows)
+    return {"rentals": [{"id": str(r["id"]), "reservation_id": str(r["reservation_id"]), "status": r["status"],
+                         "released_at": r["released_at"], "returned_at": r["returned_at"],
+                         "return_branch": r["return_branch"], "hours_late": r["hours_late"],
+                         "damage": {"severity": r["severity"], "notes": r["notes"]} if r["severity"] else None}
+                        for r in kept],
+            "truncated": {"rentals": cut}}
+
+
+@app.get("/internal/v1/customers/{customer_id}/privacy-summary")
+async def privacy_summary(customer_id: uuid.UUID, request: Request):
+    """B7-6b refusal check: rentals still READY, RELEASED or OVERDUE, or returned with the drop-off fee unset."""
+    if not identity(request).internal:
+        return problem(403, "Forbidden")
+    n = await state["pool"].fetchval(
+        "SELECT count(*) FROM rental.rentals WHERE customer_id = $1 "
+        "AND (status IN ('READY','RELEASED','OVERDUE') OR dropoff_pending)", str(customer_id))
+    return {"open": int(n)}
 
 
 # ---- helpers ----------------------------------------------------------------------------
@@ -338,6 +407,31 @@ async def find_rental(request: Request, reservation_id: uuid.UUID):
         return err
     r = await state["pool"].fetchrow("SELECT * FROM rental.rentals WHERE reservation_id = $1", reservation_id)
     return {"items": [_summary(r)] if r is not None and _may_act(ident, r) else []}
+
+
+@app.get("/v1/damage-reports", response_model=DamageReportPage)
+async def list_damage_reports(request: Request, severity: Severity | None = None, branch: Branch | None = None,
+                              limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0, le=10000)):
+    """B7-3: damage reports for fleet_admin, newest first. `branch` is where the car really came back
+    (rentals.return_branch). No status column exists, so no status filter; unknown parameters are ignored.
+    `notes` is free text that may hold personal details: returned to fleet_admin only, never logged.
+    No audit row: the row carries no customer data (deliberate, D-60)."""
+    if identity(request).role != "fleet_admin":
+        return problem(403, "Forbidden")
+    where = "WHERE ($1::text IS NULL OR d.severity = $1) AND ($2::text IS NULL OR r.return_branch = $2)"
+    async with state["pool"].acquire() as conn:
+        rows = await conn.fetch(
+            f"""SELECT d.id, d.rental_id, d.vehicle_id, r.plate, r.vehicle_class, d.severity, d.notes,
+                       r.return_branch, d.created_at,
+                       (SELECT count(*) FROM rental.photos p WHERE p.rental_id = d.rental_id
+                          AND p.phase = 'DAMAGE') AS photo_count
+                FROM rental.damage_reports d JOIN rental.rentals r ON r.id = d.rental_id
+                {where} ORDER BY d.created_at DESC, d.id ASC LIMIT $3 OFFSET $4""", severity, branch, limit, offset)
+        total = await conn.fetchval(
+            f"SELECT count(*) FROM rental.damage_reports d JOIN rental.rentals r ON r.id = d.rental_id {where}",
+            severity, branch)
+    return {"items": [{**dict(r), "id": str(r["id"]), "rental_id": str(r["rental_id"])} for r in rows],
+            "total": int(total), "limit": limit, "offset": offset}
 
 
 @app.post("/v1/rentals/{rental_id}/photos/presigned-url")

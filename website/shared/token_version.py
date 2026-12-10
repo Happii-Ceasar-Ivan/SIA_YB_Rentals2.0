@@ -1,9 +1,9 @@
 """B6-6: access-token revocation by version (stdlib only, so it is unit-testable on the host).
 
-The customer service stores `authz:tv:<user id>` = users.token_version in Redis when a STAFF account is
-disabled, changes role/branch or gets a reset. The gateway refuses a staff access token whose claim `tv`
-is lower. The key lives ACCESS_TTL_S + 60 s: after that every older token has expired anyway.
-Redis down: the gateway FAILS CLOSED for staff tokens (503). When the customer service cannot write the
+The customer service stores `authz:tv:<user id>` = users.token_version in Redis when a staff account is
+disabled, changes role/branch or gets a reset, or a customer deletes the account. The gateway refuses an
+access token (any role) whose claim `tv` is lower. The key lives ACCESS_TTL_S + 60 s: after that every older token has expired anyway.
+Redis down: the gateway FAILS CLOSED for every token (503). When the customer service cannot write the
 version (3 tries), the admin call answers 503 ("saved, cut-off not confirmed"); a repeat of the call, and a
 republisher that runs at start-up and every minute, write it again (B6 review M3). The write only ever RAISES
 the stored value (Lua compare-and-set), so out-of-order publishes and republishes cannot lower it.

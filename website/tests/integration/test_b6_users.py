@@ -317,7 +317,7 @@ def test_admin_rate_limit():
     codes = [post_action(it, rid, "reset-password").status_code for _ in range(60)]
     assert set(codes) == {404}, set(codes)
     r = post_action(it, rid, "reset-password")
-    assert r.status_code == 429 and r.headers.get("retry-after")
+    assert r.status_code == 429 and int(r.headers["retry-after"]) > 60      # B7-9b: the real hourly window
     assert httpx.get(admin_users_url(), headers=it["headers"], timeout=15).status_code == 200    # GET is not limited
 
 
@@ -367,3 +367,18 @@ def test_owner_admin_is_cli_only():
     assert create(it, "it_admin").status_code == 201
     assert patch(it, victim["id"], role="it_admin").status_code == 200
     assert post_action(it, other_it["id"], "reset-password").status_code == 202
+
+
+def test_deleted_customer_is_not_in_admin_list_and_cannot_be_patched():
+    """B7-12: the admin list/read is staff only, so a DELETED customer (scrubbed email) never shows up and causes no error."""
+    it = staff("it_admin")
+    c = customer()
+    scrubbed = f"deleted+{c['user_id']}@deleted.invalid"
+    psql(f"UPDATE customer.users SET status = 'DELETED', email = '{scrubbed}', password_hash = '!deleted' "
+         f"WHERE id = '{c['user_id']}'")
+    for params in ({}, {"q": "deleted.invalid"}, {"q": c["user_id"]}, {"disabled": "true"}):
+        r = httpx.get(admin_users_url(), headers=it["headers"], params={**params, "limit": 100}, timeout=15)
+        assert r.status_code == 200, (params, r.text)
+        assert "deleted.invalid" not in r.text and c["user_id"] not in r.text, params
+    assert patch(it, c["user_id"], disabled=True).status_code == 404       # customers are never admin-editable
+    assert post_action(it, c["user_id"], "reset-password").status_code == 404

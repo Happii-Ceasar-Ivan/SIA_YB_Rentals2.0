@@ -173,7 +173,7 @@ def _wait_redis_healthy(timeout=40):
     raise AssertionError("redis did not come back")
 
 
-def test_redis_down_staff_gets_503_customer_still_200():
+def test_redis_down_staff_and_customer_tokens_get_503():
     it = staff("it_admin")
     cust = signup()
     c = session_from(login(cust["email"], cust["password"]))
@@ -183,7 +183,7 @@ def test_redis_down_staff_gets_503_customer_still_200():
         staff_r = httpx.get(f"{GW}/api/v1/admin/users", headers=it["headers"], timeout=30)
         cust_r = httpx.get(f"{GW}/api/v1/me", headers=c["headers"], timeout=30)
         assert staff_r.status_code == 503, staff_r.status_code
-        assert cust_r.status_code == 200, cust_r.status_code
+        assert cust_r.status_code == 503, cust_r.status_code
     finally:
         subprocess.run(["docker", "compose", "start", "redis"], cwd=POC, capture_output=True)
         _wait_redis_healthy()

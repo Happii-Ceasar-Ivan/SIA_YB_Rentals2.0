@@ -22,13 +22,16 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Literal
 
 import asyncpg
+import httpx
 import redis.asyncio as aioredis
 from fastapi import BackgroundTasks, Depends, FastAPI, Query, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 from redis.exceptions import RedisError
 
+from customer.export_gather import ExportUnavailable, gather_export
 from customer import crypto, mailer, mfa, ratelimit, tokens, uploads
 from customer.user_rules import admin_change_allowed
 from shared.internal_guard import InternalKeyMiddleware
@@ -36,9 +39,10 @@ from shared.internal_key import key_from_env
 from shared.authz import STAFF, BadIdentity, Identity, identity
 from shared.audit_read import AuditQuery, read_audit
 from shared.common import create_pool, problem
-from shared import token_version
+from shared.desk_lookup import like_escape
+from shared import privacy, token_version
 from shared.events import EventBus
-from shared.logging import TraceLogMiddleware, get_trace_id, setup_logging
+from shared.logging import TraceLogMiddleware, get_trace_id, outgoing_headers, setup_logging
 from shared.outbox import OutboxRelay, enqueue
 
 setup_logging("customer")
@@ -116,6 +120,12 @@ class StaffUserPatch(BaseModel):
     disabled: bool | None = None
 
 
+class DeletionRequestIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    password: str = Field(min_length=1, max_length=256)
+    confirm: Literal["DELETE"]
+
+
 class VerifyIn(BaseModel):
     decision: Literal["VERIFIED", "REJECTED"]
     reason: str | None = Field(default=None, max_length=300)
@@ -133,11 +143,14 @@ async def lifespan(app: FastAPI):
     state["relay"] = OutboxRelay(state["pool"], bus, "customer")      # staff-change alerts (B6)
     state["relay"].start()
     republisher = asyncio.create_task(_republisher())
+    sweeper = asyncio.create_task(_object_sweeper())
     yield
     republisher.cancel()
-    await asyncio.gather(republisher, return_exceptions=True)
+    sweeper.cancel()
+    await asyncio.gather(republisher, sweeper, return_exceptions=True)
     await state["relay"].stop()
     await bus.close()
+    await asyncio.gather(*(c.aclose() for c in state.get("peers", {}).values()))
     await state["redis"].aclose()
     await state["pool"].close()
 
@@ -188,9 +201,9 @@ def _invalid_login() -> JSONResponse:
     return problem(401, "Invalid email or password")
 
 
-def _rate_limited() -> JSONResponse:
+def _rate_limited(retry_after: int = ratelimit.RETRY_AFTER_S) -> JSONResponse:
     resp = problem(429, "Too many attempts", "Try again later")
-    resp.headers["Retry-After"] = str(ratelimit.RETRY_AFTER_S)
+    resp.headers["Retry-After"] = str(retry_after)
     return resp
 
 
@@ -317,11 +330,13 @@ REPUBLISH_WINDOW = "30 minutes"
 
 
 async def _republish_staff_versions(recent_only: bool) -> int:
-    """Write `authz:tv:<id>` again for staff whose version is above 0 (all of them at start-up, else only those
-    changed in the last 30 minutes). Raise-only, so it is always safe. Returns how many were written."""
+    """Write `authz:tv:<id>` again for staff and recently deleted customers whose version is above 0 (all staff at
+    start-up, else only those changed in the last 30 minutes). Raise-only, so it is always safe. Returns how many
+    were written."""
     where = f"AND updated_at > now() - interval '{REPUBLISH_WINDOW}'" if recent_only else ""
     rows = await state["pool"].fetch(
-        f"SELECT id, token_version FROM customer.users WHERE role <> 'customer' AND token_version > 0 {where}")
+        "SELECT id, token_version FROM customer.users WHERE token_version > 0 AND (role <> 'customer' OR "
+        f"(role = 'customer' AND status = 'DELETED' AND updated_at > now() - interval '{REPUBLISH_WINDOW}')) {where}")
     for r in rows:
         await token_version.publish(state["redis"], str(r["id"]), r["token_version"])
     return len(rows)
@@ -352,7 +367,7 @@ async def signup(body: SignupIn, request: Request):
         return problem(422, "Consent required", "You must accept the privacy notice to sign up",
                        errors=[{"field": "consent", "msg": "must be true"}])
     if not await ratelimit.allow_signup(state["redis"], _ip(request)):
-        return _rate_limited()
+        return _rate_limited(await ratelimit.signup_retry_after(state["redis"], _ip(request)))
     email = body.email.lower()
     pw_hash = await crypto.hash_password(body.password)
     async with state["pool"].acquire() as conn:
@@ -481,7 +496,7 @@ async def logout(request: Request):
 @app.post("/v1/auth/password-reset/request", status_code=202)
 async def reset_request(body: ResetRequestIn, request: Request, background: BackgroundTasks):
     if not await ratelimit.allow_reset(state["redis"], _ip(request)):
-        return _rate_limited()
+        return _rate_limited(await ratelimit.reset_retry_after(state["redis"], _ip(request)))
     email = body.email.strip().lower()
     uid = await state["pool"].fetchval(
         "SELECT id FROM customer.users WHERE email = $1 AND status = 'ACTIVE'", email)
@@ -620,6 +635,217 @@ async def me(request: Request):
                         "reason": lic["reason"]} if lic else None}
 
 
+# ---- data export (B7-6a, RA 10173) ----------------------------------------------------------------
+EXPORT_PEERS = {"booking": "BOOKING_URL", "billing": "BILLING_URL", "rental": "RENTAL_URL",
+                "notification": "NOTIFICATION_URL"}
+EXPORT_SECTIONS = ("licences", "consents", "reservations", "rentals", "invoices", "emails")
+EXPORT_TIMEOUT_S = 3.0
+
+
+def _peer(name: str) -> httpx.AsyncClient:
+    """Lazy client per peer service (created on first export, closed at shutdown)."""
+    peers = state.setdefault("peers", {})
+    if name not in peers:
+        peers[name] = httpx.AsyncClient(base_url=os.environ[EXPORT_PEERS[name]], timeout=EXPORT_TIMEOUT_S)
+    return peers[name]
+
+
+async def _peer_export(name: str, uid: str) -> dict:
+    try:
+        r = await _peer(name).get(f"/internal/v1/customers/{uid}/privacy-export", headers=outgoing_headers())
+        if r.status_code != 200:
+            raise ExportUnavailable(name)
+        return r.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        log.error("data export: %s call failed: %s", name, type(exc).__name__)
+        raise ExportUnavailable(name) from None
+
+
+async def _own_export_data(uid: str) -> dict | None:
+    """This service's part of the export, read under RLS for this customer. Secrets stay out of the SELECTs."""
+    async with state["pool"].acquire() as conn:
+        async with conn.transaction():
+            await conn.execute("SELECT set_config('app.customer_id', $1, true)", uid)
+            row = await conn.fetchrow(
+                """SELECT u.id, u.email, u.role, u.created_at, u.last_login_at, u.mfa_enabled,
+                          p.full_name, p.mobile_enc, p.address_enc, p.key_id
+                   FROM customer.users u LEFT JOIN customer.profiles p ON p.user_id = u.id
+                   WHERE u.id = $1 AND u.status = 'ACTIVE'""", uuid.UUID(uid))
+            if row is None:
+                return None
+            lics = await conn.fetch(
+                """SELECT id, number_enc, key_id, expiry, status, reason, created_at, verified_at
+                   FROM customer.licences WHERE user_id = $1 ORDER BY created_at DESC LIMIT $2""",
+                row["id"], privacy.FETCH_LIMIT)
+            cons = await conn.fetch(
+                """SELECT purpose, notice_version, granted, recorded_at FROM customer.consents
+                   WHERE user_id = $1 ORDER BY recorded_at DESC, id DESC LIMIT $2""", row["id"], privacy.FETCH_LIMIT)
+    lics, lics_cut = privacy.cap(lics)
+    cons, cons_cut = privacy.cap(cons)
+    return {
+        "account": {"id": uid, "email": row["email"], "role": row["role"], "created_at": row["created_at"],
+                    "last_login_at": row["last_login_at"], "mfa_enabled": row["mfa_enabled"]},
+        "profile": {"full_name": row["full_name"],
+                    "mobile": crypto.decrypt(row["mobile_enc"], f"profiles.mobile:{uid}", row["key_id"])
+                    if row["mobile_enc"] else None,
+                    "address": crypto.decrypt(row["address_enc"], f"profiles.address:{uid}", row["key_id"])
+                    if row["address_enc"] else None},
+        "licences": [{"id": str(x["id"]),
+                      "number_last4": privacy.mask_licence_number(
+                          crypto.decrypt(x["number_enc"], f"licences.number:{uid}", x["key_id"])),
+                      "expiry": x["expiry"], "status": x["status"], "reason": x["reason"],
+                      "created_at": x["created_at"], "verified_at": x["verified_at"], "image_on_file": True}
+                     for x in lics],
+        "consents": [dict(x) for x in cons],
+        "truncated": {"licences": lics_cut, "consents": cons_cut}}
+
+
+@app.post("/v1/me/data-export")
+async def data_export(request: Request):
+    """The customer's own personal data as one JSON download. Customers only; 3 per 24 h; any failing peer service
+    gives 503 and no data. Excluded: password hash, MFA secret, token hashes, staff ids, audit logs. The licence
+    number is masked (last 4) and no image link or key is included. The audit row holds section counts only."""
+    ident = identity(request)
+    if (denied := _need(ident, "customer")) is not None:
+        return denied
+    uid = ident.user_id
+    if not await ratelimit.allow_export(state["redis"], uid):
+        return _rate_limited(await ratelimit.export_retry_after(state["redis"], uid))
+    try:
+        own, peer_parts = await gather_export(state["redis"], uid, _own_export_data, _peer_export, EXPORT_PEERS)
+    except ExportUnavailable:
+        return problem(503, "Service unavailable", "Your data could not be gathered right now; try again shortly")
+    if own is None:
+        return problem(401, "Unauthorised")
+    bk, bl, rn, nt = peer_parts
+    parts = {"reservations": bk["reservations"], "invoices": bl["invoices"], "rentals": rn["rentals"],
+             "emails": nt["emails"]}
+    truncated = own["truncated"] | bk["truncated"] | bl["truncated"] | rn["truncated"] | nt["truncated"]
+    now = datetime.now(timezone.utc)
+    out = {"format_version": privacy.EXPORT_FORMAT_VERSION, "generated_at": now,
+           "account": own["account"], "profile": own["profile"], "licences": own["licences"],
+           "consents": own["consents"], **parts}
+    out["truncated"] = {k: bool(truncated.get(k, False)) for k in EXPORT_SECTIONS}
+    counts = {k: len(out[k]) for k in EXPORT_SECTIONS}
+    async with state["pool"].acquire() as conn:
+        await _audit(conn, uid, "privacy.export", "user", uid, counts)      # counts only: no email, name or mobile
+    return JSONResponse(jsonable_encoder(out), headers={
+        "Content-Disposition": f'attachment; filename="{privacy.export_filename(now)}"',
+        "Cache-Control": "no-store"})
+
+
+# ---- deletion request (B7-6b, RA 10173) -----------------------------------------------------------
+SWEEP_EVERY_S = 3600
+
+
+async def _peer_open(name: str, uid: str) -> int:
+    """How many things of this customer are still open in one peer service (its privacy-summary)."""
+    try:
+        r = await _peer(name).get(f"/internal/v1/customers/{uid}/privacy-summary", headers=outgoing_headers())
+        if r.status_code != 200:
+            raise ExportUnavailable(name)
+        return int(r.json()["open"])
+    except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+        log.error("deletion pre-check: %s call failed: %s", name, type(exc).__name__)
+        raise ExportUnavailable(name) from None
+
+
+async def _remove_objects(uid: str) -> None:
+    """Erase the licence images of a deleted customer, then mark the request done. A failure is logged and left
+    for the hourly sweep (objects_removed_at stays NULL)."""
+    try:
+        await uploads.delete_user_objects(uid)
+        await state["pool"].execute(
+            "UPDATE customer.deletion_requests SET objects_removed_at = now() WHERE user_id = $1", uuid.UUID(uid))
+    except Exception as exc:  # noqa: BLE001 - MinIO or DB briefly down: the sweep retries
+        log.error("licence image removal failed for a deleted account: %s", type(exc).__name__)
+
+
+async def _sweep_deleted_objects() -> int:
+    rows = await state["pool"].fetch(
+        "SELECT user_id FROM customer.deletion_requests WHERE objects_removed_at IS NULL LIMIT 100")
+    for r in rows:
+        await _remove_objects(str(r["user_id"]))
+    return len(rows)
+
+
+async def _object_sweeper() -> None:
+    while True:
+        try:
+            await _sweep_deleted_objects()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - keep the loop alive
+            log.error("deleted-account image sweep failed: %s", type(exc).__name__)
+        await asyncio.sleep(SWEEP_EVERY_S)
+
+
+@app.post("/v1/me/deletion-request", status_code=202)
+async def deletion_request(body: DeletionRequestIn, request: Request):
+    """The customer asks to delete their account, now. Wrong password -> 403 PASSWORD_CONFIRM_FAILED (never 401: the
+    browser would treat that as a dead session). Open reservations, unpaid invoices, pending refunds or an open
+    rental -> 409 and nothing changes. Otherwise ONE transaction: sessions ended, login and MFA wiped, profile,
+    licences, tokens and reset links deleted, request + audit row + outbox event written. Then the licence images
+    are removed from MinIO. Consents and the audit log are kept (append-only)."""
+    ident = identity(request)
+    if (denied := _need(ident, "customer")) is not None:
+        return denied
+    uid, r = ident.user_id, state["redis"]
+    if await ratelimit.delete_blocked(r, uid):
+        return _rate_limited(await ratelimit.delete_retry_after(r, uid))
+    pw_hash = await state["pool"].fetchval(
+        "SELECT password_hash FROM customer.users WHERE id = $1 AND status = 'ACTIVE' AND role = 'customer'",
+        uuid.UUID(uid))
+    if pw_hash is None:
+        return problem(401, "Unauthorised")
+    if not await crypto.verify_password(pw_hash, body.password):
+        await ratelimit.record_delete_failure(r, uid)
+        return problem(403, "Password incorrect", "The password you entered is not correct.",
+                       code="PASSWORD_CONFIRM_FAILED")
+    try:
+        open_n = dict(zip(EXPORT_PEERS, await asyncio.gather(*(_peer_open(n, uid) for n in EXPORT_PEERS))))
+    except ExportUnavailable:
+        return problem(503, "Service unavailable", "Your request could not be checked right now; try again shortly")
+    reasons = privacy.refusal_reasons(open_n["booking"], open_n["billing"], open_n["rental"])
+    if reasons:
+        return problem(409, "Cannot delete yet", "Finish or cancel these first.", reasons=reasons)
+
+    message_id = f"customer-deletion:{uid}"
+    async with state["pool"].acquire() as conn:
+        async with conn.transaction():
+            row = await conn.fetchrow("SELECT status, role FROM customer.users WHERE id = $1 FOR UPDATE",
+                                      uuid.UUID(uid))
+            if row is None or row["role"] != "customer":
+                return problem(401, "Unauthorised")
+            if row["status"] != "ACTIVE":
+                return problem(409, "Already deleted", "This account is already deleted.", code="ALREADY_DELETED")
+            await conn.execute("SELECT set_config('app.customer_id', $1, true)", uid)
+            tv, role = await _end_sessions(conn, uuid.UUID(uid))
+            await conn.execute(
+                """UPDATE customer.users SET status = 'DELETED', email = $2, password_hash = '!deleted',
+                          mfa_secret_enc = NULL, mfa_key_id = NULL, mfa_enabled = false, mfa_last_step = NULL,
+                          updated_at = now() WHERE id = $1""",
+                uuid.UUID(uid), privacy.DELETED_EMAIL_FMT.format(id=uid))
+            for table in ("profiles", "licences", "refresh_tokens", "password_resets"):
+                await conn.execute(f"DELETE FROM customer.{table} WHERE user_id = $1", uuid.UUID(uid))
+            requested_at = await conn.fetchval(
+                "INSERT INTO customer.deletion_requests (user_id, event_message_id) VALUES ($1, $2) "
+                "RETURNING requested_at", uuid.UUID(uid), message_id)
+            await _audit(conn, uid, "privacy.deletion", "user", uid,
+                         {"deleted": privacy.AUDIT_DELETED, "kept": privacy.AUDIT_KEPT})
+            await enqueue(conn, "customer", privacy.ROUTING_KEY,
+                          {"event_id": message_id, "customer_id": uid, "placeholder": privacy.DELETED_CUSTOMER_ID,
+                           "requested_at": requested_at.isoformat()}, message_id)
+    ok = await token_version.publish_with_retry(state["redis"], uid, tv, (RedisError, OSError))
+    if not ok:      # the account is already deleted; the republisher writes the version again within a minute
+        log.error("token version not published after account deletion")
+    state["relay"].kick()
+    await _remove_objects(uid)
+    resp = JSONResponse(privacy.deletion_result(requested_at.isoformat()), status_code=202)
+    _clear_session_cookies(resp)
+    return resp
+
+
 # ---- licences (FR-AUTH-004, -005) -----------------------------------------------------------
 @app.post("/v1/uploads/presigned-url")
 async def presigned_url(body: PresignIn, request: Request):
@@ -629,6 +855,9 @@ async def presigned_url(body: PresignIn, request: Request):
     if body.content_type not in uploads.ALLOWED_TYPES:
         return problem(422, "Unsupported file type", "Upload a JPEG, PNG or WebP image",
                        errors=[{"field": "content_type", "msg": "must be image/jpeg, image/png or image/webp"}])
+    if not await state["pool"].fetchval("SELECT 1 FROM customer.users WHERE id = $1 AND status = 'ACTIVE'",
+                                        uuid.UUID(ident.user_id)):
+        return problem(401, "Unauthorised")      # a deleted account's old access token still verifies
     return await uploads.presign_upload(ident.user_id, body.content_type)
 
 
@@ -647,6 +876,9 @@ async def add_licence(body: LicenceIn, request: Request):
         try:
             async with conn.transaction():
                 await conn.execute("SELECT set_config('app.customer_id', $1, true)", uid)
+                if not await conn.fetchval("SELECT 1 FROM customer.users WHERE id = $1 AND status = 'ACTIVE'",
+                                           uuid.UUID(uid)):
+                    return problem(401, "Unauthorised")      # deleted account, old access token
                 row = await conn.fetchrow(
                     """INSERT INTO customer.licences (user_id, number_enc, number_bidx, key_id, expiry, image_key, branch)
                        VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id, status""",
@@ -665,7 +897,8 @@ async def licence_status(user_id: uuid.UUID, request: Request):
     if not identity(request).internal:
         return problem(403, "Forbidden")
     expiry = await state["pool"].fetchval(
-        """SELECT max(expiry) FROM customer.licences WHERE user_id = $1 AND status = 'VERIFIED'""", user_id)
+        """SELECT max(l.expiry) FROM customer.licences l JOIN customer.users u ON u.id = l.user_id
+           WHERE l.user_id = $1 AND l.status = 'VERIFIED' AND u.status = 'ACTIVE'""", user_id)
     return {"verified": expiry is not None, "expiry": expiry.isoformat() if expiry else None}
 
 
@@ -709,6 +942,28 @@ async def user_roles(body: RolesIn, request: Request):
         return problem(403, "Forbidden")
     rows = await state["pool"].fetch("SELECT id, role FROM customer.users WHERE id = ANY($1::uuid[])", body.ids)
     return {"roles": {str(r["id"]): r["role"] for r in rows}}
+
+
+class NamesIn(BaseModel):
+    ids: list[uuid.UUID] = Field(max_length=500)
+    q: str | None = Field(None, min_length=3, max_length=64)
+
+
+@app.post("/internal/v1/users/names")
+async def user_names(body: NamesIn, request: Request):
+    """B7-4 desk booking lookup: full names of the given user ids, nothing else. With `q`, only the ids whose name
+    contains q (case-insensitive; q is a bound parameter with % _ \\ escaped). Service-internal only (any identity
+    headers -> 403, not routed by the gateway). Names are never logged."""
+    if not identity(request).internal:
+        return problem(403, "Forbidden")
+    if body.q is None:
+        rows = await state["pool"].fetch(
+            "SELECT user_id, full_name FROM customer.profiles WHERE user_id = ANY($1::uuid[])", body.ids)
+    else:
+        rows = await state["pool"].fetch(
+            "SELECT user_id, full_name FROM customer.profiles WHERE user_id = ANY($1::uuid[]) "
+            "AND full_name ILIKE '%' || $2 || '%' ESCAPE '\\'", body.ids, like_escape(body.q))
+    return {"names": {str(r["user_id"]): r["full_name"] for r in rows}}
 
 
 @app.get("/v1/licences")
@@ -825,7 +1080,7 @@ async def _admin_gate(request: Request, limited: bool = True):
     if (denied := _need(ident, "it_admin")) is not None:
         return None, denied
     if limited and not await ratelimit.allow_admin(state["redis"], ident.user_id):
-        return None, _rate_limited()
+        return None, _rate_limited(await ratelimit.admin_retry_after(state["redis"], ident.user_id))
     return ident, None
 
 

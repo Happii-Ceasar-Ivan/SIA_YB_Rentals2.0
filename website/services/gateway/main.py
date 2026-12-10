@@ -38,7 +38,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from gateway import ratelimit
 from gateway.headers import security_headers
 from shared import token_version
-from shared.authz import ROLES, STAFF
+from shared.authz import ROLES
 from shared.internal_key import HEADER as INTERNAL_KEY_HEADER, key_from_env
 from shared.logging import reset_context, set_context, setup_logging
 
@@ -60,6 +60,7 @@ IT_ADMIN = frozenset({"it_admin"})
 AUDIT_READERS = frozenset({"it_admin", "owner_admin"})     # B6-5 audit viewer
 OWNER_OR_FLEET = frozenset({"owner_admin", "fleet_admin"})
 VEHICLE_READERS = frozenset({"branch_staff", "fleet_admin", "owner_admin"})
+DESK_LOOKUP = frozenset({"branch_staff", "fleet_admin", "owner_admin"})   # B7-4 booking lookup at the desk
 VEHICLE_ID = r"[0-9]{1,9}"
 BRANCH_ID = r"QC|MKT|NAIA"
 # Per-route options: "cookies" forwards yb_refresh/yb_csrf + X-CSRF-Token;
@@ -70,6 +71,7 @@ ROUTES = [
     ("POST", re.compile(r"^/api/v1/reservations$"), "booking", "/v1/reservations", CUSTOMER, ()),
     # B2: fleet service (D-25) and the booking lifecycle
     ("GET", re.compile(r"^/api/v1/rates$"), "fleet", "/v1/rates", PUBLIC, ()),
+    ("PUT", re.compile(r"^/api/v1/rates$"), "fleet", "/v1/rates", OWNER_ADMIN, ()),   # B7-2
     ("GET", re.compile(r"^/api/v1/branches$"), "fleet", "/v1/branches", PUBLIC, ()),
     ("POST", re.compile(r"^/api/v1/quotes$"), "booking", "/v1/quotes", PUBLIC, ()),
     ("GET", re.compile(r"^/api/v1/reservations$"), "booking", "/v1/reservations", CUSTOMER, ()),
@@ -97,6 +99,7 @@ ROUTES = [
     ("POST", re.compile(rf"^/api/v1/vehicles/(?P<id>{VEHICLE_ID})/maintenance$"), "fleet",
      "/v1/vehicles/{id}/maintenance", FLEET_ADMIN, ()),
     ("GET", re.compile(r"^/api/v1/rentals$"), "rental", "/v1/rentals", DESK_OR_OWNER, ()),
+    ("GET", re.compile(r"^/api/v1/damage-reports$"), "rental", "/v1/damage-reports", FLEET_ADMIN, ()),   # B7-3
     ("GET", re.compile(rf"^/api/v1/rentals/(?P<id>{UUID})$"), "rental", "/v1/rentals/{id}", DESK_OR_OWNER, ()),
     ("POST", re.compile(rf"^/api/v1/rentals/(?P<id>{UUID})/photos/presigned-url$"), "rental",
      "/v1/rentals/{id}/photos/presigned-url", DESK_OR_OWNER, ()),
@@ -106,6 +109,8 @@ ROUTES = [
      DESK_OR_OWNER, ()),
     ("GET", re.compile(rf"^/api/v1/branches/(?P<id>{BRANCH_ID})/today$"), "rental", "/v1/branches/{id}/today",
      DESK_OR_OWNER, ()),
+    ("GET", re.compile(rf"^/api/v1/branches/(?P<id>{BRANCH_ID})/bookings$"), "booking", "/v1/branches/{id}/bookings",
+     DESK_LOOKUP, ()),
     # B5: dead-letter queues (it_admin only) and reports (owner_admin; fleet status also fleet_admin)
     ("GET", re.compile(r"^/api/v1/admin/dlq$"), "notification", "/v1/admin/dlq", IT_ADMIN, ()),
     ("GET", re.compile(r"^/api/v1/admin/dlq/(?P<queue>[a-z.]{1,40})/messages$"), "notification",
@@ -139,6 +144,9 @@ ROUTES = [
     ("POST", re.compile(r"^/api/v1/auth/mfa/confirm$"), "customer", "/v1/auth/mfa/confirm", PUBLIC,
      ("bearer", "set_cookies")),
     ("GET", re.compile(r"^/api/v1/me$"), "customer", "/v1/me", ANY, ()),
+    ("POST", re.compile(r"^/api/v1/me/data-export$"), "customer", "/v1/me/data-export", CUSTOMER, ()),   # B7-6a
+    ("POST", re.compile(r"^/api/v1/me/deletion-request$"), "customer", "/v1/me/deletion-request", CUSTOMER,
+     ("set_cookies",)),          # B7-6b: bearer auth only; the response clears the session cookies
     ("POST", re.compile(r"^/api/v1/uploads/presigned-url$"), "customer", "/v1/uploads/presigned-url", CUSTOMER, ()),
     ("POST", re.compile(r"^/api/v1/licences$"), "customer", "/v1/licences", CUSTOMER, ()),
     ("GET", re.compile(r"^/api/v1/licences$"), "customer", "/v1/licences", VEHICLE_READERS, ()),   # B6-9 queue
@@ -184,12 +192,12 @@ INTERNAL_KEY = key_from_env()
 
 
 class AuthUnavailable(Exception):
-    """The revocation store (Redis) cannot be reached for a staff token: fail closed (503)."""
+    """The revocation store (Redis) cannot be reached for a token: fail closed (503)."""
 
 
 async def _claims(request: Request) -> dict | None:
-    """Verified access-token claims, or None (missing, malformed, expired, wrong key/aud, or a staff token
-    older than the account's token version, B6-6). Raises AuthUnavailable when a staff token cannot be checked."""
+    """Verified access-token claims, or None (missing, malformed, expired, wrong key/aud, or a token
+    older than the account's token version, B6-6). Raises AuthUnavailable when a token cannot be checked."""
     auth = request.headers.get("authorization", "")
     if auth[:7].lower() != "bearer " or len(auth) > 4096:
         return None
@@ -205,13 +213,12 @@ async def _claims(request: Request) -> dict | None:
     tv = c.get("tv", 0)
     if isinstance(tv, bool) or not isinstance(tv, int):
         return None
-    if c["role"] in STAFF:      # customers are never revoked by token version: no lookup for them
-        try:
-            if await token_version.is_revoked(state["redis"], c["sub"], tv):
-                return None
-        except Exception:       # noqa: BLE001 - Redis down or unreadable value: fail closed for staff
-            log.error("token version check failed")
-            raise AuthUnavailable() from None
+    try:
+        if await token_version.is_revoked(state["redis"], c["sub"], tv):
+            return None
+    except Exception:           # noqa: BLE001 - Redis down or unreadable value: fail closed
+        log.error("token version check failed")
+        raise AuthUnavailable() from None
     return c
 
 
@@ -367,9 +374,10 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=[SITE_ORIGIN],
     allow_credentials=True,
-    allow_methods=["GET", "POST", "PATCH"],
+    allow_methods=["GET", "POST", "PATCH", "PUT"],
     allow_headers=["Content-Type", "Idempotency-Key", "Authorization", "X-CSRF-Token", "traceparent",
                    "X-Request-ID"],
-    expose_headers=["traceparent", "X-Request-ID", "Idempotent-Replay", "Content-Disposition"],
+    expose_headers=["traceparent", "X-Request-ID", "Idempotent-Replay", "Content-Disposition",
+                    "Retry-After"],
     max_age=600,
 )

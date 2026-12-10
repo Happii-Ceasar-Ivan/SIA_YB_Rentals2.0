@@ -43,7 +43,9 @@ from shared.internal_guard import InternalKeyMiddleware
 from shared.internal_key import key_from_env
 from shared.authz import BadIdentity, can_read, identity
 from shared.audit_read import AuditQuery, read_audit
+from shared import privacy
 from shared.common import create_pool, problem
+from shared.desk_lookup import check_q, parse_q
 from shared.consume import consume_with_dlq
 from shared.events import EventBus
 from shared.outbox import OutboxRelay, enqueue
@@ -122,7 +124,7 @@ class FleetUnavailable(Exception):
 
 
 async def rate_card(fresh: bool = True) -> dict:
-    """{'daily': {class: Decimal}, 'fees': {frozenset: Decimal|None}} from the fleet service.
+    """{'daily': {(branch, class): Decimal}, 'fees': {frozenset: Decimal|None}} from the fleet service.
     fresh=False may use a copy up to RATE_CACHE_S old (display only, never for money)."""
     cached = state.get("rates")
     if not fresh and cached and time.monotonic() - cached[0] < RATE_CACHE_S:
@@ -134,15 +136,24 @@ async def rate_card(fresh: bool = True) -> dict:
     except (httpx.HTTPError, ValueError) as exc:
         log.error("fleet rate card unavailable: %s", exc)
         raise FleetUnavailable() from exc
-    card = {"daily": {c["vehicle_class"]: Decimal(str(c["daily_rate"])) for c in body["classes"]},
+    card = {"daily": {(x["branch"], c["vehicle_class"]): Decimal(str(x["daily_rate"]))
+                      for c in body["classes"] for x in c["rates"]},
             "fees": {frozenset((f["from"], f["to"])): None if f["fee"] is None else Decimal(str(f["fee"]))
                      for f in body["dropoff_fees"]}}
     state["rates"] = (time.monotonic(), card)
     return card
 
 
+class RateNotSet(Exception):
+    """No rate for this vehicle's (branch, class): it cannot be priced (R5)."""
+
+
 def _quote(card: dict, vehicle, body) -> tuple[Decimal, dict]:
-    return build_quote(daily_rate=card["daily"][vehicle["vehicle_class"]], pickup=vehicle["branch"],
+    try:
+        daily = card["daily"][(vehicle["branch"], vehicle["vehicle_class"])]    # B7: the pickup branch's rate
+    except KeyError:
+        raise RateNotSet() from None
+    return build_quote(daily_rate=daily, pickup=vehicle["branch"],
                        return_branch=body.return_branch or vehicle["branch"],
                        start=body.start, end=body.end, fees=card["fees"])
 
@@ -268,6 +279,20 @@ async def on_rental_event(payload: dict, routing_key: str) -> None:
                                    rid, uuid.UUID(payload["return_invoice_id"]))
 
 
+async def on_customer_deleted(payload: dict, routing_key: str) -> None:
+    """B7-6c (RA 10173): customer.deletion.requested -> reservations of that customer carry the placeholder id.
+    Idempotent: a replay finds no row. app.customer_id is NOT set (the RESTRICTIVE scope policy would refuse the
+    placeholder). Status, vehicle and times are untouched, so no_double_booking is not affected."""
+    cid = privacy.deletion_event_customer(payload)
+    async with state["pool"].acquire() as conn:
+        async with conn.transaction():
+            n = int((await conn.execute("UPDATE booking.reservations SET customer_id = $2 WHERE customer_id = $1",
+                                        cid, privacy.DELETED_CUSTOMER_ID)).split()[-1])
+            if n > 0:
+                await _audit(conn, "system", privacy.AUDIT_ACTION, "customer", cid,
+                             {"rows": n, "message_id": payload.get("event_id")})
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     state["pool"] = await create_pool()
@@ -275,6 +300,7 @@ async def lifespan(app: FastAPI):
     state["release"] = state["redis"].register_script(RELEASE_LUA)
     state["http"] = httpx.AsyncClient(base_url=os.environ["BILLING_URL"], timeout=5.0)
     state["fleet"] = httpx.AsyncClient(base_url=os.environ["FLEET_URL"], timeout=5.0)
+    state["customer"] = httpx.AsyncClient(base_url=os.environ["CUSTOMER_URL"], timeout=5.0)    # B7-4: names only
     bus = EventBus()
     await bus.connect()
     state["bus"] = bus
@@ -284,12 +310,14 @@ async def lifespan(app: FastAPI):
     await consume_with_dlq(bus, "booking.payment.q", ["billing.payment.confirmed"], on_payment_confirmed)
     await consume_with_dlq(bus, "booking.fleet.q", ["fleet.vehicle.upserted"], on_vehicle_upserted)
     await consume_with_dlq(bus, "booking.rental.q", ["rental.released", "rental.returned"], on_rental_event)
+    await consume_with_dlq(bus, "booking.customer.q", [privacy.QUEUE_BINDING], on_customer_deleted)
     sweeper = asyncio.create_task(_hold_sweeper())
     yield
     sweeper.cancel()
     await state["relay"].stop()
     await state["http"].aclose()
     await state["fleet"].aclose()
+    await state["customer"].aclose()
     await state["redis"].aclose()
     await bus.close()
     await state["pool"].close()
@@ -312,6 +340,11 @@ async def fleet_unavailable(request: Request, exc: FleetUnavailable):
     return problem(503, "Rates unavailable", "The rate card could not be loaded; try again shortly")
 
 
+@app.exception_handler(RateNotSet)
+async def rate_not_set(request: Request, exc: RateNotSet):
+    return problem(503, "Rate not set", "This vehicle has no rate at its branch yet; try again later")
+
+
 @app.get("/health")
 async def health():
     return {"status": "ok"}
@@ -323,6 +356,42 @@ async def internal_audit(request: Request, q: AuditQuery = Depends()):
     if not identity(request).internal:
         return problem(403, "Forbidden")
     return await read_audit(state["pool"], "booking", q)
+
+
+# ---- B7-6: privacy export and summary (service-internal; read-only) ----------------------------------------------
+@app.get("/internal/v1/customers/{customer_id}/privacy-export")
+async def privacy_export(customer_id: uuid.UUID, request: Request):
+    """B7-6a: this customer's reservations for the data export (at most 1000, newest first). Internal only: any
+    identity headers -> 403; never routed by the gateway. No plate, no staff ids."""
+    if not identity(request).internal:
+        return problem(403, "Forbidden")
+    cid = str(customer_id)
+    async with state["pool"].acquire() as conn:
+        async with conn.transaction():
+            await conn.execute("SELECT set_config('app.customer_id', $1, true)", cid)     # RLS as a second guard
+            rows = await conn.fetch(
+                """SELECT r.id, v.vehicle_class, v.branch AS pickup_branch, r.return_branch, r.start_at, r.end_at,
+                          r.status, r.amount, r.created_at
+                   FROM booking.reservations r JOIN booking.vehicles v ON v.id = r.vehicle_id
+                   WHERE r.customer_id = $1 ORDER BY r.created_at DESC LIMIT $2""", cid, privacy.FETCH_LIMIT)
+    kept, cut = privacy.cap(rows)
+    return {"reservations": [{"id": str(r["id"]), "reference": str(r["id"])[:8],
+                              "vehicle_class": r["vehicle_class"], "pickup_branch": r["pickup_branch"],
+                              "return_branch": r["return_branch"], "start_at": r["start_at"], "end_at": r["end_at"],
+                              "status": r["status"], "amount": float(r["amount"]), "created_at": r["created_at"]}
+                             for r in kept],
+            "truncated": {"reservations": cut}}
+
+
+@app.get("/internal/v1/customers/{customer_id}/privacy-summary")
+async def privacy_summary(customer_id: uuid.UUID, request: Request):
+    """B7-6b refusal check: how many of this customer's reservations are still open."""
+    if not identity(request).internal:
+        return problem(403, "Forbidden")
+    n = await state["pool"].fetchval(
+        "SELECT count(*) FROM booking.reservations WHERE customer_id = $1 "
+        "AND status IN ('PENDING_PAYMENT','CONFIRMED','ACTIVE')", str(customer_id))
+    return {"open": int(n)}
 
 
 @app.get("/v1/vehicles/availability")
@@ -346,9 +415,11 @@ async def availability(start: datetime, end: datetime, branch: str | None = None
     daily = (await rate_card(fresh=False))["daily"]
     # Serialise directly: FastAPI's generic jsonable_encoder walking every row was
     # the largest per-request CPU cost on this read path (H2 remediation).
+    rows = [r for r in rows if (r["branch"], r["vehicle_class"]) in daily]    # B7: no rate = not offered
     body = {"start": start.isoformat(), "end": end.isoformat(), "count": len(rows),
             "vehicles": [{"id": r["id"], "plate": r["plate"], "vehicle_class": r["vehicle_class"],
-                          "branch": r["branch"], "daily_rate": float(daily[r["vehicle_class"]])} for r in rows]}
+                          "branch": r["branch"], "daily_rate": float(daily[(r["branch"], r["vehicle_class"])])}
+                         for r in rows]}
     return Response(json.dumps(body, separators=(",", ":")), media_type="application/json")
 
 
@@ -545,6 +616,129 @@ async def my_reservations(request: Request, mine: bool = False):
             rows = await conn.fetch(RESERVATION_SELECT + " WHERE r.customer_id = $1"
                                     " ORDER BY r.start_at DESC LIMIT 200", ident.user_id)
     return {"items": [_reservation(r) for r in rows]}
+
+
+# ---- B7-4: desk booking lookup (read-only; GET /v1/branches/{branch}/bookings) -----------------------------------
+NAME_CANDIDATE_CAP = 500        # name search looks at the 500 customers with the most recent reservations at this branch (cap, D-56)
+
+
+class DeskBookingRow(BaseModel):
+    id: uuid.UUID
+    reference: str
+    plate: str
+    vehicle_class: str
+    pickup_branch: str
+    return_branch: str
+    start_at: datetime
+    end_at: datetime
+    status: str
+    amount: float
+    customer_name: str | None
+
+
+class DeskBookingPage(BaseModel):
+    items: list[DeskBookingRow]
+    total: int
+    limit: int
+    offset: int
+
+
+class CustomerUnavailable(Exception):
+    pass
+
+
+def _need(ident, *roles: str):
+    """Deny by default: the caller must be authenticated with one of `roles`."""
+    if ident.internal:
+        return problem(401, "Unauthorised")
+    if ident.role not in roles:
+        return problem(403, "Forbidden")
+    return None
+
+
+def _uuid_text(v: str) -> str | None:
+    try:
+        return str(uuid.UUID(v))
+    except ValueError:
+        return None
+
+
+async def _customer_names(ids: list[str], q: str | None = None) -> dict[str, str]:
+    """user id -> full name from the customer service (internal key). With q: only the names that contain q.
+    Never logs ids, q or names. Any failure raises CustomerUnavailable."""
+    if not ids:
+        return {}
+    body: dict = {"ids": ids}
+    if q:
+        body["q"] = q
+    try:
+        r = await state["customer"].post("/internal/v1/users/names", json=body, headers=outgoing_headers())
+    except httpx.HTTPError:
+        raise CustomerUnavailable() from None
+    if r.status_code != 200:
+        raise CustomerUnavailable()
+    return r.json()["names"]
+
+
+@app.get("/v1/branches/{branch}/bookings")
+async def desk_booking_search(branch: Branch, request: Request, q: str = Query("", max_length=200),
+                              limit: int = Query(20, ge=1, le=50), offset: int = Query(0, ge=0, le=1000)):
+    """B7-4: find bookings at a branch by reference (UUID or 8+ hex prefix), plate or customer name. A reservation is
+    in scope when its pickup branch (the vehicle's branch) OR its return branch is `branch`. branch_staff may only ask
+    for their own branch (403 otherwise); fleet_admin and owner_admin any. One audit row per search, never with the text."""
+    ident = identity(request)
+    if (denied := _need(ident, "branch_staff", "fleet_admin", "owner_admin")) is not None:
+        return denied
+    if ident.role == "branch_staff" and branch != ident.branch:
+        return problem(403, "Forbidden")
+    text, bad = check_q(q)
+    if text is None:
+        return problem(422, "Invalid request", "One or more fields are invalid", errors=[{"field": "q", "msg": bad}])
+    parsed = parse_q(text)
+    scope = "(v.branch = $1 OR r.return_branch = $1)"
+    join = "FROM booking.reservations r JOIN booking.vehicles v ON v.id = r.vehicle_id"
+    try:
+        async with state["pool"].acquire() as conn:           # app.customer_id is never set here: staff see the branch
+            args: list = [branch]
+            ors: list[str] = []
+            if parsed.ref_prefix:
+                args.append(parsed.ref_prefix)
+                ors.append(f"r.id::text LIKE ${len(args)} || '%'")
+            if parsed.plate_norm:
+                args.append(parsed.plate_norm)
+                ors.append(f"regexp_replace(upper(v.plate), '[^A-Z0-9]', '', 'g') LIKE '%' || ${len(args)} || '%'")
+            if parsed.name_q:
+                cands = await conn.fetch(
+                    f"SELECT r.customer_id {join} WHERE {scope} AND r.customer_id ~ '^[0-9a-f-]{{36}}$' "
+                    f"GROUP BY r.customer_id ORDER BY max(r.created_at) DESC, r.customer_id LIMIT {NAME_CANDIDATE_CAP}",
+                    branch)
+                matched = await _customer_names([c["customer_id"] for c in cands], parsed.name_q)
+                args.append(list(matched))
+                ors.append(f"r.customer_id = ANY(${len(args)}::text[])")
+            where = f"{scope} AND ({' OR '.join(ors) if ors else 'false'})"
+            rows = await conn.fetch(
+                f"""SELECT r.id, v.plate, v.vehicle_class, v.branch, r.return_branch, r.start_at, r.end_at, r.status,
+                           r.amount, r.customer_id {join} WHERE {where}
+                    ORDER BY r.start_at DESC, r.id ASC LIMIT ${len(args) + 1} OFFSET ${len(args) + 2}""",
+                *args, limit, offset)
+            total = int(await conn.fetchval(f"SELECT count(*) {join} WHERE {where}", *args))
+            names = await _customer_names(sorted({u for r in rows if (u := _uuid_text(r["customer_id"]))}))
+            items = [DeskBookingRow(id=r["id"], reference=str(r["id"])[:8], plate=r["plate"],
+                                    vehicle_class=r["vehicle_class"], pickup_branch=r["branch"],
+                                    return_branch=r["return_branch"], start_at=r["start_at"], end_at=r["end_at"],
+                                    status=r["status"], amount=float(r["amount"]),
+                                    customer_name=names.get(_uuid_text(r["customer_id"]) or ""))
+                     for r in rows]
+            details = {"q_kind": parsed.kinds, "q_len": len(text), "results": total,
+                       "names_returned": sum(1 for i in items if i.customer_name)}
+            async with conn.transaction():                    # no audit row, no data
+                await _audit(conn, ident.user_id, "reservation.search", "branch", branch, details)
+    except CustomerUnavailable:
+        return problem(503, "Customer lookup unavailable", "Names could not be loaded; try again shortly")
+    except Exception:                                         # noqa: BLE001 - never log q, names or plates
+        log.error("desk booking search failed")
+        return problem(500, "Search failed")
+    return DeskBookingPage(items=items, total=total, limit=limit, offset=offset)
 
 
 async def _own_open_reservation(conn, ident, reservation_id):

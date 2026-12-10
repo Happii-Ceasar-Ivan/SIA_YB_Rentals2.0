@@ -17,12 +17,19 @@ x-retry-env: &retryenv
   OUTBOX_CLEANUP_INTERVAL_SECONDS: "3"
 
 services:
+  # The base file gives the app services `restart: unless-stopped` but not the infrastructure, so after a Docker
+  # Desktop restart postgres/redis/rabbitmq stayed down while the gateway still answered /health (B7 debugging).
   postgres:
+    restart: unless-stopped
     ports: ["127.0.0.1:5432:5432"]
   redis:
+    restart: unless-stopped
     ports: ["127.0.0.1:6379:6379"]
   rabbitmq:
+    restart: unless-stopped
     ports: ["127.0.0.1:5672:5672", "127.0.0.1:15672:15672"]
+  mailpit:
+    restart: unless-stopped
   gateway:
     # B6: every test shares the client IP 127.0.0.1, so the per-IP gateway limits are lifted here.
     # The per-user booking limit stays at the production default (10/min); test_b6_gateway_ratelimit.py checks it.
@@ -61,5 +68,6 @@ services:
     ports: ["127.0.0.1:8008:8008"]
     environment: *retryenv
   minio:
+    restart: unless-stopped
     # :9000 is already published by the base file; add only the console.
     ports: ["127.0.0.1:9001:9001"]

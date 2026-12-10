@@ -1,4 +1,4 @@
-"""B6: the contract follows the code. Version, enums the code emits, `required` everywhere, new paths + roles."""
+﻿"""B6: the contract follows the code. Version, enums the code emits, `required` everywhere, new paths + roles."""
 import ast
 import json
 import re
@@ -19,7 +19,7 @@ def _py_sources():
 
 
 def test_contract_version():
-    assert _doc()["info"]["version"] == "1.0.0-b6"
+    assert _doc()["info"]["version"] == "1.0.0-b7"
 
 
 def _found(pattern: str) -> set[str]:

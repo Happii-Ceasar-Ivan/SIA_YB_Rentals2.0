@@ -42,6 +42,7 @@ from shared.internal_guard import InternalKeyMiddleware
 from shared.internal_key import key_from_env
 from shared.authz import BadIdentity, can_read, identity
 from shared.audit_read import AuditQuery, read_audit
+from shared import privacy
 from shared.common import create_pool, problem
 from shared.consume import consume_with_dlq
 from shared.events import EventBus
@@ -144,8 +145,10 @@ async def _rate_card() -> dict:
     except (httpx.HTTPError, ValueError) as exc:
         log.error("fleet rate card unavailable: %s", exc)
         raise FleetUnavailable() from exc
-    return {"daily": {c["vehicle_class"]: Decimal(str(c["daily_rate"])) for c in body["classes"]},
-            "hourly": {c["vehicle_class"]: Decimal(str(c["overdue_hourly_rate"])) for c in body["classes"]},
+    return {"daily": {(x["branch"], c["vehicle_class"]): Decimal(str(x["daily_rate"]))
+                      for c in body["classes"] for x in c["rates"]},
+            "hourly": {(x["branch"], c["vehicle_class"]): Decimal(str(x["overdue_hourly_rate"]))
+                       for c in body["classes"] for x in c["rates"]},
             "fees": {frozenset((f["from"], f["to"])): None if f["fee"] is None else Decimal(str(f["fee"]))
                      for f in body["dropoff_fees"]}}
 
@@ -273,6 +276,19 @@ async def on_booking_closed(evt: dict, routing_key: str) -> None:
         _kick_refunds()
 
 
+async def on_customer_deleted(payload: dict, routing_key: str) -> None:
+    """B7-6c (RA 10173): customer.deletion.requested -> invoices of that customer carry the placeholder id.
+    Only the owner column changes: amounts, lines, payments and refunds are never touched. Idempotent. app.customer_id
+    is NOT set (the RESTRICTIVE scope policy would refuse the placeholder)."""
+    cid = privacy.deletion_event_customer(payload)
+    async with state["pool"].acquire() as conn:
+        async with conn.transaction():
+            n = int((await conn.execute("UPDATE billing.invoices SET customer_id = $2 WHERE customer_id = $1",
+                                        cid, privacy.DELETED_CUSTOMER_ID)).split()[-1])
+            if n > 0:
+                await _audit(conn, "system", privacy.AUDIT_ACTION, cid, {"rows": n, "message_id": payload.get("event_id")})
+
+
 async def close_invoice(reservation_id: uuid.UUID, reason: str) -> int:
     """Idempotent by state: PENDING -> VOID; PAID -> refunds; VOID/REFUNDED -> nothing new.
     Returns the number of refunds created."""
@@ -317,6 +333,7 @@ async def lifespan(app: FastAPI):
     state["relay"].start()
     # B6-7a: same queue, same (no) arguments as before; the DLQ is a separate queue fed by republish.
     await consume_with_dlq(bus, "billing.booking.q", ["booking.cancelled", "booking.expired"], on_booking_closed)
+    await consume_with_dlq(bus, "billing.customer.q", [privacy.QUEUE_BINDING], on_customer_deleted)
     worker = asyncio.create_task(_refund_worker())
     yield
     worker.cancel()
@@ -357,6 +374,56 @@ async def internal_audit(request: Request, q: AuditQuery = Depends()):
     return await read_audit(state["pool"], "billing", q)
 
 
+# ---- B7-6: privacy export and summary (service-internal; read-only) ----------------------------------------------
+@app.get("/internal/v1/customers/{customer_id}/privacy-export")
+async def privacy_export(customer_id: uuid.UUID, request: Request):
+    """B7-6a: this customer's invoices with lines, payments and refunds for the data export (at most 1000 invoices,
+    newest first). Internal only: any identity headers -> 403. No gateway reference, provider or staff ids."""
+    if not identity(request).internal:
+        return problem(403, "Forbidden")
+    cid = str(customer_id)
+    async with state["pool"].acquire() as conn:
+        async with conn.transaction():
+            await conn.execute("SELECT set_config('app.customer_id', $1, true)", cid)     # RLS as a second guard
+            invs = await conn.fetch(
+                """SELECT id, reservation_id, kind, amount, status, created_at, paid_at FROM billing.invoices
+                   WHERE customer_id = $1 ORDER BY created_at DESC LIMIT $2""", cid, privacy.FETCH_LIMIT)
+            kept, cut = privacy.cap(invs)
+            ids = [r["id"] for r in kept]
+            lines = await conn.fetch("SELECT invoice_id, code, amount FROM billing.invoice_lines "
+                                     "WHERE invoice_id = ANY($1::uuid[]) ORDER BY id", ids)
+            pays = await conn.fetch("SELECT invoice_id, amount, received_at FROM billing.payments "
+                                    "WHERE invoice_id = ANY($1::uuid[]) ORDER BY id", ids)
+            refs = await conn.fetch("SELECT invoice_id, amount, status, requested_at, completed_at FROM billing.refunds "
+                                    "WHERE invoice_id = ANY($1::uuid[]) ORDER BY requested_at", ids)
+
+    def of(rows, inv, fields):
+        return [{f: (float(r[f]) if f == "amount" and r[f] is not None else r[f]) for f in fields}
+                for r in rows if r["invoice_id"] == inv]
+    return {"invoices": [{"id": str(i["id"]), "reservation_id": str(i["reservation_id"]), "kind": i["kind"],
+                          "amount": float(i["amount"]), "status": i["status"], "created_at": i["created_at"],
+                          "paid_at": i["paid_at"],
+                          "lines": of(lines, i["id"], ("code", "amount")),
+                          "payments": of(pays, i["id"], ("amount", "received_at")),
+                          "refunds": of(refs, i["id"], ("amount", "status", "requested_at", "completed_at"))}
+                         for i in kept],
+            "truncated": {"invoices": cut}}
+
+
+@app.get("/internal/v1/customers/{customer_id}/privacy-summary")
+async def privacy_summary(customer_id: uuid.UUID, request: Request):
+    """B7-6b refusal check: open = invoices still PENDING plus refunds still PENDING on this customer's invoices."""
+    if not identity(request).internal:
+        return problem(403, "Forbidden")
+    cid = str(customer_id)
+    inv = await state["pool"].fetchval(
+        "SELECT count(*) FROM billing.invoices WHERE customer_id = $1 AND status = 'PENDING'", cid)
+    ref = await state["pool"].fetchval(
+        "SELECT count(*) FROM billing.refunds f JOIN billing.invoices i ON i.id = f.invoice_id "
+        "WHERE i.customer_id = $1 AND f.status = 'PENDING'", cid)
+    return {"open": int(inv) + int(ref)}
+
+
 @app.get("/internal/v1/ping")
 async def ping():
     """Used by TC-11: one DB round trip, like a minimal real internal call."""
@@ -381,7 +448,7 @@ async def create_invoice(body: InvoiceIn):
     """Booking -> billing. Billing re-prices the booking itself and refuses a different amount."""
     card = await _rate_card()
     try:
-        total, quote = build_quote(daily_rate=card["daily"][body.vehicle_class], pickup=body.branch,
+        total, quote = build_quote(daily_rate=card["daily"][(body.branch, body.vehicle_class)], pickup=body.branch,
                                    return_branch=body.return_branch, start=body.start, end=body.end,
                                    fees=card["fees"])
     except (KeyError, ValueError) as exc:
@@ -441,7 +508,9 @@ async def add_penalty_line(invoice_id: uuid.UUID, body: PenaltyIn):
             if rental is None:
                 return problem(409, "Invoice has no lines", "Created before B3; it cannot take new lines")
             vclass = json.loads(rental["details"]).get("vehicle_class")
-            hourly = (await _rate_card())["hourly"][vclass]       # B4: money from the rate card
+            hourly = (await _rate_card())["hourly"].get((inv["branch"], vclass))   # B4/B7: the invoice's (pickup) branch
+            if hourly is None:
+                return problem(422, "Unknown vehicle class", str(vclass))
             amount = penalty_amount(body.hours_late, hourly)
             await conn.execute(
                 """INSERT INTO billing.invoice_lines (invoice_id, code, quantity, unit_amount, amount, details)
@@ -494,7 +563,8 @@ async def create_return_invoice(body: ReturnInvoiceIn, request: Request):
             if rental is None:
                 return problem(409, "Invoice has no lines", "Created before B3; it cannot be settled at return")
             vclass = json.loads(rental["details"]).get("vehicle_class")
-            if vclass not in card["hourly"]:
+            key = (base["branch"], vclass)           # B7: the pickup branch stored on the invoice
+            if key not in card["hourly"]:
                 return problem(422, "Unknown vehicle class", str(vclass))
             charged = await conn.fetchval(
                 "SELECT coalesce(sum(amount), 0) FROM billing.invoice_lines WHERE invoice_id = $1 AND code = 'DROPOFF'",
@@ -503,7 +573,7 @@ async def create_return_invoice(body: ReturnInvoiceIn, request: Request):
                 res = return_charges(pickup=body.pickup_branch, planned_return=body.planned_return_branch,
                                      actual_return=body.return_branch, fees=card["fees"],
                                      dropoff_already_charged=Decimal(charged), hours_late=hours,
-                                     hourly_rate=card["hourly"][vclass])
+                                     hourly_rate=card["hourly"][key])
             except ValueError as exc:
                 return problem(422, "Cannot price this return", str(exc))
             existing = await conn.fetchrow(

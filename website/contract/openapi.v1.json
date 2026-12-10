@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "YB Rental public API",
-    "version": "1.0.0-b6",
+    "version": "1.0.0-b7",
     "description": "Public API behind the gateway at /api/v1. Errors are application/problem+json. Roles: customer, branch_staff, fleet_admin, owner_admin, it_admin. Branch values are short codes `QC`, `MKT`, `NAIA` everywhere (D-24, B2 contract change: B1 used branch names). Gateway-level responses on every route: 413 body over 64 KiB, 502/504 upstream; protected routes also 401 and 403; staff routes also 503 when the session check store is down (fail closed). Optional request headers `traceparent` and `X-Request-ID` are echoed back. Responses carry `Cache-Control: no-store`."
   },
   "servers": [
@@ -2262,6 +2262,424 @@
         }
       }
     },
+    "/api/v1/me/data-export": {
+      "post": {
+        "operationId": "exportMyData",
+        "summary": "Download my personal data (RA 10173)",
+        "x-roles": [
+          "customer"
+        ],
+        "description": "One JSON file with the signed-in customer's own data: account, profile (mobile and address decrypted), licences (number masked to the last 4 characters; no image link), consents, reservations, rentals (with any damage note), invoices (lines, payments, refunds) and email log (template, status, times; no address or body). Never included: password hash, MFA secret, token hashes, staff ids, audit logs. At most 1000 items per section; `truncated[section]` is true when items were left out. Bearer token only (no cookie), no request body. Limit: 3 per 24 hours per customer. If any internal service is slow or down the answer is 503 and no data is returned. The response is `Cache-Control: no-store` and `Content-Disposition: attachment; filename=\"yb-data-export-YYYYMMDD.json\"`.",
+        "tags": [
+          "Customer"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The data export.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataExport"
+                },
+                "example": {
+                  "format_version": 1,
+                  "generated_at": "2026-12-07T10:15:00+00:00",
+                  "account": {
+                    "id": "c4e5d6f7-1a2b-4c3d-9e8f-a1b2c3d4e5f6",
+                    "email": "ana@example.com",
+                    "role": "customer",
+                    "created_at": "2026-11-01T02:00:00+00:00",
+                    "last_login_at": "2026-12-07T10:15:00+00:00",
+                    "mfa_enabled": false
+                  },
+                  "profile": {
+                    "full_name": "Ana Reyes",
+                    "mobile": "09171234567",
+                    "address": null
+                  },
+                  "licences": [
+                    {
+                      "id": "0d9c8b7a-6f5e-4d3c-b2a1-908172635443",
+                      "number_last4": "6789",
+                      "expiry": "2028-05-31",
+                      "status": "VERIFIED",
+                      "reason": null,
+                      "created_at": "2026-11-01T02:05:00+00:00",
+                      "verified_at": "2026-11-01T03:00:00+00:00",
+                      "image_on_file": true
+                    }
+                  ],
+                  "consents": [
+                    {
+                      "purpose": "account_and_rental_processing",
+                      "notice_version": "2026-12-01",
+                      "granted": true,
+                      "recorded_at": "2026-11-01T02:00:00+00:00"
+                    }
+                  ],
+                  "reservations": [
+                    {
+                      "id": "7b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d",
+                      "reference": "7b1c2d3e",
+                      "vehicle_class": "ECONOMY_SEDAN",
+                      "pickup_branch": "QC",
+                      "return_branch": "QC",
+                      "start_at": "2026-12-10T08:00:00+08:00",
+                      "end_at": "2026-12-12T08:00:00+08:00",
+                      "status": "COMPLETED",
+                      "amount": 4000.0,
+                      "created_at": "2026-12-01T05:00:00+00:00"
+                    }
+                  ],
+                  "rentals": [
+                    {
+                      "id": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+                      "reservation_id": "7b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d",
+                      "status": "RETURNED",
+                      "released_at": "2026-12-10T00:10:00+00:00",
+                      "returned_at": "2026-12-12T00:05:00+00:00",
+                      "return_branch": "QC",
+                      "hours_late": 0,
+                      "damage": null
+                    }
+                  ],
+                  "invoices": [
+                    {
+                      "id": "2b3c4d5e-6f70-4b8c-9d0e-1f2a3b4c5d6e",
+                      "reservation_id": "7b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d",
+                      "kind": "RESERVATION",
+                      "amount": 4000.0,
+                      "status": "PAID",
+                      "created_at": "2026-12-01T05:00:00+00:00",
+                      "paid_at": "2026-12-01T05:03:00+00:00",
+                      "lines": [
+                        {
+                          "code": "RENTAL",
+                          "amount": 4000.0
+                        }
+                      ],
+                      "payments": [
+                        {
+                          "amount": 4000.0,
+                          "received_at": "2026-12-01T05:03:00+00:00"
+                        }
+                      ],
+                      "refunds": []
+                    }
+                  ],
+                  "emails": [
+                    {
+                      "template": "BOOKING_CONFIRMED",
+                      "status": "SENT",
+                      "created_at": "2026-12-01T05:03:01+00:00",
+                      "sent_at": "2026-12-01T05:03:02+00:00"
+                    }
+                  ],
+                  "truncated": {
+                    "licences": false,
+                    "consents": false,
+                    "reservations": false,
+                    "rentals": false,
+                    "invoices": false,
+                    "emails": false
+                  }
+                }
+              }
+            },
+            "headers": {
+              "Content-Disposition": {
+                "description": "`attachment; filename=\"yb-data-export-YYYYMMDD.json\"`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "description": "`no-store`.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, malformed or expired bearer token. Header `WWW-Authenticate: Bearer`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Unauthorised",
+                  "status": 401,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a customer account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Forbidden",
+                  "status": 403,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "More than 3 exports in 24 hours by this customer.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Too many attempts",
+                  "status": 429,
+                  "detail": "Try again later"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the 24 hour window ends.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A backing service did not answer in time, or the rate-limit store is down. No data is returned; try again shortly.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Service unavailable",
+                  "status": 503,
+                  "detail": ""
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me/deletion-request": {
+      "post": {
+        "operationId": "requestAccountDeletion",
+        "summary": "Delete my account now (RA 10173)",
+        "x-roles": [
+          "customer"
+        ],
+        "description": "Deletes the signed-in customer's account immediately (no grace period). Needs the account password and `confirm: \"DELETE\"`. Refused with 409 while a reservation, unpaid invoice, pending refund or open rental exists. On success: login, password and two-step secret are wiped, the profile, driver's licence record and image are deleted, every session ends, and the response clears the session cookies. The e-mail address can be used to sign up again. Consent records, the security audit log (ids only) and invoices are kept for the periods listed in `kept`. Bearer token only (no cookie).",
+        "tags": [
+          "Customer"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeletionRequest"
+              },
+              "example": {
+                "password": "<current password>",
+                "confirm": "DELETE"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted and done: the account is already deleted (there is no waiting period). The session cookies are cleared in this response (`Set-Cookie` with an expiry in the past for `yb_refresh` and `yb_csrf`), so the browser holds no session any more; the old access token stops working at once. Licence images are removed from storage right after, or by an hourly retry. Downstream anonymisation of reservations, rentals, invoices and email log (replacing the id by a placeholder) is a later step (B7-6c): until it lands, the `anonymised` line describes what will happen.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeletionResult"
+                },
+                "example": {
+                  "status": "ACCEPTED",
+                  "requested_at": "2026-12-07T10:15:00+00:00",
+                  "deleted": [
+                    "account login (email, password, two-step secret)",
+                    "profile (name, mobile, address)",
+                    "driver's licence number (image removed now, or retried within the hour)",
+                    "active sessions and reset links"
+                  ],
+                  "anonymised": [
+                    "your id on reservations, rentals, invoices and email log will be replaced by a placeholder shortly"
+                  ],
+                  "kept": [
+                    {
+                      "item": "invoices, payments, refunds (amounts only, unlinked)",
+                      "reason": "accounting and tax",
+                      "until": "3 years after issue"
+                    },
+                    {
+                      "item": "consent records",
+                      "reason": "proof of consent (RA 10173)",
+                      "until": "3 years"
+                    },
+                    {
+                      "item": "security audit log (ids only, no contact data)",
+                      "reason": "security and fraud",
+                      "until": "2 years (proposed)"
+                    },
+                    {
+                      "item": "rental and damage records for the car",
+                      "reason": "vehicle history",
+                      "until": "2 years after return (proposed)"
+                    },
+                    {
+                      "item": "backups",
+                      "reason": "disaster recovery",
+                      "until": "overwritten within 7 days"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, malformed or expired bearer token. Header `WWW-Authenticate: Bearer`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Unauthorised",
+                  "status": 401,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a customer account (`Forbidden`), or the password is wrong: `code` is `PASSWORD_CONFIRM_FAILED`. A wrong password is never a 401, so the browser does not treat it as an expired session. 5 wrong passwords per hour per customer, then 429.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Password incorrect",
+                  "status": 403,
+                  "detail": "The password you entered is not correct.",
+                  "code": "PASSWORD_CONFIRM_FAILED"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Nothing is changed. Either `reasons` lists what must be finished or cancelled first (`UPCOMING_RESERVATION`: a held, confirmed or active reservation; `UNPAID_INVOICE_OR_REFUND`: a pending invoice or a pending refund; `OPEN_RENTAL`: a rental not yet returned, or returned with the drop-off fee still unset), or `code` is `ALREADY_DELETED` (a second request lost the race).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Cannot delete yet",
+                  "status": 409,
+                  "detail": "Finish or cancel these first.",
+                  "reasons": [
+                    "UPCOMING_RESERVATION",
+                    "OPEN_RENTAL"
+                  ]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error: the body needs `password` (1 to 256 characters) and `confirm` exactly `DELETE`; extra fields are refused. Submitted values are never echoed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Invalid request",
+                  "status": 422,
+                  "detail": "One or more fields are invalid",
+                  "errors": [
+                    {
+                      "field": "confirm",
+                      "msg": "Input should be 'DELETE'"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "5 wrong passwords in an hour by this customer; even the right password waits until the window ends.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Too many attempts",
+                  "status": 429,
+                  "detail": "Try again later"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the 1 hour window ends.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A backing service did not answer in time, or the rate-limit store is down. Nothing is changed; try again shortly.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Service unavailable",
+                  "status": 503,
+                  "detail": ""
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/uploads/presigned-url": {
       "post": {
         "operationId": "createLicenceUpload",
@@ -3187,6 +3605,26 @@
                           "hours": 6,
                           "total": 900.0
                         }
+                      ],
+                      "rates": [
+                        {
+                          "branch": "QC",
+                          "daily_rate": 1500.0,
+                          "overdue_hourly_rate": 150.0,
+                          "effective_from": "2026-12-01"
+                        },
+                        {
+                          "branch": "MKT",
+                          "daily_rate": 1650.0,
+                          "overdue_hourly_rate": 150.0,
+                          "effective_from": "2026-12-01"
+                        },
+                        {
+                          "branch": "NAIA",
+                          "daily_rate": 1800.0,
+                          "overdue_hourly_rate": 150.0,
+                          "effective_from": "2026-12-01"
+                        }
                       ]
                     }
                   ],
@@ -3207,6 +3645,293 @@
                       "fee": null
                     }
                   ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "putRates",
+        "summary": "Schedule new rates (owner)",
+        "x-roles": [
+          "owner_admin"
+        ],
+        "tags": [
+          "Fleet"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "FR-ADM-003 / BR8. Adds rate rows that apply from `effective_from` (must be after today, Asia/Manila). Rows are append-only: no edit, no cancel. A quote or booking uses the rate in force on its own date; existing invoices and reservations keep their amount. Same values again are reported in `unchanged`; different values for an existing (branch, class, date) give 409 and nothing is saved. Audited per row (`rate.schedule`). The drop-off fee matrix is not editable here.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "effective_from",
+                  "rates"
+                ],
+                "properties": {
+                  "effective_from": {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  "rates": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 9,
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "branch",
+                        "vehicle_class",
+                        "daily_rate",
+                        "overdue_hourly_rate"
+                      ],
+                      "properties": {
+                        "branch": {
+                          "type": "string",
+                          "enum": [
+                            "QC",
+                            "MKT",
+                            "NAIA"
+                          ]
+                        },
+                        "vehicle_class": {
+                          "type": "string",
+                          "enum": [
+                            "ECONOMY_SEDAN",
+                            "FAMILY_SUV",
+                            "PREMIUM_VAN"
+                          ]
+                        },
+                        "daily_rate": {
+                          "type": "number",
+                          "exclusiveMinimum": 0,
+                          "maximum": 100000,
+                          "multipleOf": 0.01
+                        },
+                        "overdue_hourly_rate": {
+                          "type": "number",
+                          "exclusiveMinimum": 0,
+                          "maximum": 10000,
+                          "multipleOf": 0.01
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "example": {
+                "effective_from": "2027-01-01",
+                "rates": [
+                  {
+                    "branch": "QC",
+                    "vehicle_class": "ECONOMY_SEDAN",
+                    "daily_rate": 1600.0,
+                    "overdue_hourly_rate": 150.0
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Scheduled (or already scheduled with the same values).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "effective_from": {
+                      "type": "string",
+                      "format": "date"
+                    },
+                    "currency": {
+                      "type": "string"
+                    },
+                    "scheduled": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "branch": {
+                            "type": "string"
+                          },
+                          "vehicle_class": {
+                            "type": "string"
+                          },
+                          "daily_rate": {
+                            "type": "number"
+                          },
+                          "overdue_hourly_rate": {
+                            "type": "number"
+                          },
+                          "previous": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "properties": {
+                              "effective_from": {
+                                "type": "string",
+                                "format": "date"
+                              },
+                              "daily_rate": {
+                                "type": "number"
+                              },
+                              "overdue_hourly_rate": {
+                                "type": "number"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "unchanged": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "branch": {
+                            "type": "string"
+                          },
+                          "vehicle_class": {
+                            "type": "string"
+                          },
+                          "daily_rate": {
+                            "type": "number"
+                          },
+                          "overdue_hourly_rate": {
+                            "type": "number"
+                          },
+                          "previous": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "properties": {
+                              "effective_from": {
+                                "type": "string",
+                                "format": "date"
+                              },
+                              "daily_rate": {
+                                "type": "number"
+                              },
+                              "overdue_hourly_rate": {
+                                "type": "number"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "example": {
+                  "effective_from": "2027-01-01",
+                  "currency": "PHP",
+                  "scheduled": [
+                    {
+                      "branch": "QC",
+                      "vehicle_class": "ECONOMY_SEDAN",
+                      "daily_rate": 1600.0,
+                      "overdue_hourly_rate": 150.0,
+                      "previous": {
+                        "effective_from": "2026-12-01",
+                        "daily_rate": 1500.0,
+                        "overdue_hourly_rate": 150.0
+                      }
+                    }
+                  ],
+                  "unchanged": []
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid access token.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Unauthorised",
+                  "status": 401,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Role not allowed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Forbidden",
+                  "status": 403,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A different rate already exists for that branch, class and date. Nothing was saved.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "A different rate is already scheduled for that date",
+                  "status": 409,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "effective_from is today or past (Asia/Manila), a rate is out of bounds, a pair repeats, or an unknown field was sent.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Unprocessable Entity",
+                  "status": 422,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Session check unavailable: the gateway cannot read the token-revocation store (Redis), so it refuses staff requests (fail closed). Customer routes are not affected. Retry later.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Service unavailable",
+                  "status": 503
                 }
               }
             }
@@ -3266,7 +3991,7 @@
           "Booking"
         ],
         "security": [],
-        "description": "FR-BOOK-003. Days x daily rate (rate card) plus the BR8 drop-off line when `return_branch` differs. While the fee is not set the DROPOFF line has `amount: null`, nothing is added and `dropoff_fee_pending` is true (D-27). Does not reserve the vehicle.",
+        "description": "FR-BOOK-003. Days x daily rate (rate card) plus the BR8 drop-off line when `return_branch` differs. While the fee is not set the DROPOFF line has `amount: null`, nothing is added and `dropoff_fee_pending` is true (D-27). Does not reserve the vehicle. The RENTAL `unit_amount` is the pickup branch's daily rate.",
         "requestBody": {
           "required": true,
           "content": {
@@ -4931,6 +5656,174 @@
         }
       }
     },
+    "/api/v1/damage-reports": {
+      "get": {
+        "operationId": "listDamageReports",
+        "summary": "Damage reports",
+        "x-roles": [
+          "fleet_admin"
+        ],
+        "description": "B7-3. Newest first (created_at, then id). Read-only. There is no report status, so no `status` filter: unknown query parameters are ignored. `branch` is the branch where the car really came back. `notes` is free text and may hold personal details: shown to fleet_admin only. Rows carry no customer id, no reporter and no photo links; `photo_count` is the number of damage photos.",
+        "tags": [
+          "Staff"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "severity",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "MINOR",
+                "MODERATE",
+                "SEVERE"
+              ]
+            }
+          },
+          {
+            "name": "branch",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "QC",
+                "MKT",
+                "NAIA"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000,
+              "default": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DamageReportPage"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "id": "5e6f7a8b-1c2d-4e3f-9a4b-0c1d2e3f4a5b",
+                      "rental_id": "b1c2d3e4-0000-4000-8000-000000000001",
+                      "vehicle_id": 12,
+                      "plate": "NAB1234",
+                      "vehicle_class": "ECONOMY_SEDAN",
+                      "severity": "MODERATE",
+                      "notes": "Dent on the rear left door",
+                      "return_branch": "QC",
+                      "photo_count": 1,
+                      "created_at": "2026-12-06T09:30:00+08:00"
+                    }
+                  ],
+                  "total": 1,
+                  "limit": 50,
+                  "offset": 0
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid access token (also: a staff token ended by a disable, role change or reset).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Unauthorised",
+                  "status": 401,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Role not allowed (only fleet_admin).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Forbidden",
+                  "status": 403,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error. `errors` lists `{field, msg}`; submitted values are never echoed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Invalid request",
+                  "status": 422,
+                  "detail": "One or more fields are invalid",
+                  "errors": [
+                    {
+                      "field": "limit",
+                      "msg": "Input should be less than or equal to 100"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Session check unavailable: the gateway cannot read the token-revocation store (Redis), so it refuses staff requests (fail closed). Customer routes are not affected. Retry later.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Service unavailable",
+                  "status": 503
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/rentals/{id}/photos/presigned-url": {
       "post": {
         "operationId": "presignRentalPhoto",
@@ -5523,6 +6416,205 @@
                       "key": "rentals/b1c2.../b5.jpg"
                     }
                   ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/branches/{id}/bookings": {
+      "get": {
+        "operationId": "searchBranchBookings",
+        "summary": "Find a booking at the desk (by reference, plate or customer name)",
+        "x-roles": [
+          "branch_staff",
+          "fleet_admin",
+          "owner_admin"
+        ],
+        "description": "B7-4. Read-only. `q` (3 to 64 characters; letters, digits, space, `-`, `.`, `'`) is matched as a reservation reference (the full UUID or its first 8 or more hex characters), as a vehicle plate (any part, case, spaces and hyphens ignored) and as a customer name (any part, case-insensitive); a booking matching any of them is returned. A booking is in scope when its pickup branch OR its return branch is the branch in the path. A branch_staff asking for another branch gets 403; fleet_admin and owner_admin may ask for any. Name search looks only at the customers of this branch's reservations, at most 500 of them, so at a very busy branch an old customer may not be found by name (use the reference or plate). All statuses are returned, newest start first. Rows carry no email, mobile, licence or address. Each search writes one audit row (never the search text). Rate limit: 30 per minute per signed-in user, then 429 with Retry-After.",
+        "tags": [
+          "Staff"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "QC",
+                "MKT",
+                "NAIA"
+              ]
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 3,
+              "maxLength": 64
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 20
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000,
+              "default": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page (possibly empty).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeskBookingPage"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "id": "0d9c8b7a-6f5e-4d3c-b2a1-908172635443",
+                      "reference": "0d9c8b7a",
+                      "plate": "ABC-1234",
+                      "vehicle_class": "ECONOMY_SEDAN",
+                      "pickup_branch": "MKT",
+                      "return_branch": "QC",
+                      "start_at": "2026-12-06T09:00:00+08:00",
+                      "end_at": "2026-12-08T09:00:00+08:00",
+                      "status": "CONFIRMED",
+                      "amount": 3000.0,
+                      "customer_name": "Maria Santos"
+                    }
+                  ],
+                  "total": 1,
+                  "limit": 20,
+                  "offset": 0
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid access token (also: a staff token ended by a disable, role change or reset).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Unauthorised",
+                  "status": 401,
+                  "detail": ""
+                }
+              }
+            },
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string",
+                  "example": "Bearer"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Role not allowed, or a branch_staff asked for another branch.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Forbidden",
+                  "status": 403,
+                  "detail": ""
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error: `q` missing, shorter than 3 or longer than 64 characters, or with a character that is not allowed; or `limit` / `offset` out of range. The submitted text is never echoed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Invalid request",
+                  "status": 422,
+                  "detail": "One or more fields are invalid",
+                  "errors": [
+                    {
+                      "field": "q",
+                      "msg": "q must be 3 to 64 characters"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "More than 30 lookups in a minute for this user. Header `Retry-After` (seconds).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Too many requests",
+                  "status": 429
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Customer names could not be loaded, or the session check is unavailable (fail closed). No rows are returned. Retry later.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Customer lookup unavailable",
+                  "status": 503,
+                  "detail": ""
                 }
               }
             }
@@ -7924,7 +9016,8 @@
             ]
           },
           "daily_rate": {
-            "type": "number"
+            "type": "number",
+            "description": "Rate at the vehicle's branch"
           }
         },
         "required": [
@@ -8979,10 +10072,12 @@
                   }
                 },
                 "daily_rate": {
-                  "type": "number"
+                  "type": "number",
+                  "description": "Lowest daily rate across the branches (the \"from\" price). The rental is priced at the pickup branch: see `rates`."
                 },
                 "overdue_hourly_rate": {
-                  "type": "number"
+                  "type": "number",
+                  "description": "Lowest overdue hourly rate across the branches (equal at every branch today)."
                 },
                 "overdue_ladder": {
                   "type": "array",
@@ -9000,6 +10095,40 @@
                       "hours",
                       "total"
                     ]
+                  },
+                  "description": "Computed from the class-level (lowest) overdue hourly rate."
+                },
+                "rates": {
+                  "type": "array",
+                  "description": "One entry per branch that has a rate, in branch order (QC, MKT, NAIA). The rental is priced at the pickup branch's `daily_rate`.",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "branch": {
+                        "type": "string",
+                        "enum": [
+                          "QC",
+                          "MKT",
+                          "NAIA"
+                        ]
+                      },
+                      "daily_rate": {
+                        "type": "number"
+                      },
+                      "overdue_hourly_rate": {
+                        "type": "number"
+                      },
+                      "effective_from": {
+                        "type": "string",
+                        "format": "date"
+                      }
+                    },
+                    "required": [
+                      "branch",
+                      "daily_rate",
+                      "overdue_hourly_rate",
+                      "effective_from"
+                    ]
                   }
                 }
               },
@@ -9010,7 +10139,8 @@
                 "transmissions",
                 "daily_rate",
                 "overdue_hourly_rate",
-                "overdue_ladder"
+                "overdue_ladder",
+                "rates"
               ]
             }
           },
@@ -10654,6 +11784,200 @@
           "number_masked"
         ]
       },
+      "DeskBookingRow": {
+        "type": "object",
+        "description": "One booking found at the desk. No customer id, email, mobile, licence or address.",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "reference": {
+            "type": "string",
+            "description": "First 8 characters of id.",
+            "example": "0d9c8b7a"
+          },
+          "plate": {
+            "type": "string"
+          },
+          "vehicle_class": {
+            "type": "string",
+            "enum": [
+              "ECONOMY_SEDAN",
+              "FAMILY_SUV",
+              "PREMIUM_VAN"
+            ]
+          },
+          "pickup_branch": {
+            "type": "string",
+            "enum": [
+              "QC",
+              "MKT",
+              "NAIA"
+            ]
+          },
+          "return_branch": {
+            "type": "string",
+            "enum": [
+              "QC",
+              "MKT",
+              "NAIA"
+            ]
+          },
+          "start_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "end_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "PENDING_PAYMENT",
+              "CONFIRMED",
+              "ACTIVE",
+              "COMPLETED",
+              "CANCELLED"
+            ]
+          },
+          "amount": {
+            "type": "number"
+          },
+          "customer_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "reference",
+          "plate",
+          "vehicle_class",
+          "pickup_branch",
+          "return_branch",
+          "start_at",
+          "end_at",
+          "status",
+          "amount",
+          "customer_name"
+        ]
+      },
+      "DeskBookingPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeskBookingRow"
+            }
+          },
+          "total": {
+            "type": "integer"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "offset": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ]
+      },
+      "DamageReportRow": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "rental_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "vehicle_id": {
+            "type": "integer"
+          },
+          "plate": {
+            "type": "string"
+          },
+          "vehicle_class": {
+            "type": "string"
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "MINOR",
+              "MODERATE",
+              "SEVERE"
+            ]
+          },
+          "notes": {
+            "type": "string"
+          },
+          "return_branch": {
+            "type": "string",
+            "enum": [
+              "QC",
+              "MKT",
+              "NAIA"
+            ]
+          },
+          "photo_count": {
+            "type": "integer"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "rental_id",
+          "vehicle_id",
+          "plate",
+          "vehicle_class",
+          "severity",
+          "notes",
+          "return_branch",
+          "photo_count",
+          "created_at"
+        ]
+      },
+      "DamageReportPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DamageReportRow"
+            }
+          },
+          "total": {
+            "type": "integer"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "offset": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ]
+      },
       "LicenceQueuePage": {
         "type": "object",
         "properties": {
@@ -10679,6 +12003,583 @@
           "limit",
           "offset"
         ]
+      },
+      "DataExport": {
+        "type": "object",
+        "properties": {
+          "format_version": {
+            "type": "integer",
+            "const": 1
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "account": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "email": {
+                "type": "string"
+              },
+              "role": {
+                "type": "string"
+              },
+              "created_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "last_login_at": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "mfa_enabled": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "email",
+              "role",
+              "created_at",
+              "last_login_at",
+              "mfa_enabled"
+            ]
+          },
+          "profile": {
+            "type": "object",
+            "properties": {
+              "full_name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "mobile": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "address": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "full_name",
+              "mobile",
+              "address"
+            ]
+          },
+          "licences": {
+            "type": "array",
+            "maxItems": 1000,
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "number_last4": {
+                  "type": "string",
+                  "description": "Last 4 characters only; the full number and the image are never exported."
+                },
+                "expiry": {
+                  "type": "string",
+                  "format": "date"
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "PENDING",
+                    "VERIFIED",
+                    "REJECTED"
+                  ]
+                },
+                "reason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "created_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "verified_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "image_on_file": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "number_last4",
+                "expiry",
+                "status",
+                "reason",
+                "created_at",
+                "verified_at",
+                "image_on_file"
+              ]
+            }
+          },
+          "consents": {
+            "type": "array",
+            "maxItems": 1000,
+            "items": {
+              "type": "object",
+              "properties": {
+                "purpose": {
+                  "type": "string"
+                },
+                "notice_version": {
+                  "type": "string"
+                },
+                "granted": {
+                  "type": "boolean"
+                },
+                "recorded_at": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              },
+              "required": [
+                "purpose",
+                "notice_version",
+                "granted",
+                "recorded_at"
+              ]
+            }
+          },
+          "reservations": {
+            "type": "array",
+            "maxItems": 1000,
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "reference": {
+                  "type": "string",
+                  "description": "First 8 characters of the id, as shown at the desk."
+                },
+                "vehicle_class": {
+                  "type": "string"
+                },
+                "pickup_branch": {
+                  "type": "string"
+                },
+                "return_branch": {
+                  "type": "string"
+                },
+                "start_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "end_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "amount": {
+                  "type": "number"
+                },
+                "created_at": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              },
+              "required": [
+                "id",
+                "reference",
+                "vehicle_class",
+                "pickup_branch",
+                "return_branch",
+                "start_at",
+                "end_at",
+                "status",
+                "amount",
+                "created_at"
+              ]
+            }
+          },
+          "rentals": {
+            "type": "array",
+            "maxItems": 1000,
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "reservation_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "released_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "returned_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "return_branch": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "hours_late": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "damage": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "severity": {
+                          "type": "string"
+                        },
+                        "notes": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "severity",
+                        "notes"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "reservation_id",
+                "status",
+                "released_at",
+                "returned_at",
+                "return_branch",
+                "hours_late",
+                "damage"
+              ]
+            }
+          },
+          "invoices": {
+            "type": "array",
+            "maxItems": 1000,
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "reservation_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "RESERVATION",
+                    "RETURN"
+                  ]
+                },
+                "amount": {
+                  "type": "number"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "created_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "paid_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "lines": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "code": {
+                        "type": "string"
+                      },
+                      "amount": {
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "code",
+                      "amount"
+                    ]
+                  }
+                },
+                "payments": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "amount": {
+                        "type": "number"
+                      },
+                      "received_at": {
+                        "type": "string",
+                        "format": "date-time"
+                      }
+                    },
+                    "required": [
+                      "amount",
+                      "received_at"
+                    ]
+                  }
+                },
+                "refunds": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "amount": {
+                        "type": "number"
+                      },
+                      "status": {
+                        "type": "string"
+                      },
+                      "requested_at": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "completed_at": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "format": "date-time"
+                      }
+                    },
+                    "required": [
+                      "amount",
+                      "status",
+                      "requested_at",
+                      "completed_at"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "id",
+                "reservation_id",
+                "kind",
+                "amount",
+                "status",
+                "created_at",
+                "paid_at",
+                "lines",
+                "payments",
+                "refunds"
+              ]
+            }
+          },
+          "emails": {
+            "type": "array",
+            "maxItems": 1000,
+            "items": {
+              "type": "object",
+              "properties": {
+                "template": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "created_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "sent_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                }
+              },
+              "required": [
+                "template",
+                "status",
+                "created_at",
+                "sent_at"
+              ]
+            }
+          },
+          "truncated": {
+            "type": "object",
+            "properties": {
+              "licences": {
+                "type": "boolean"
+              },
+              "consents": {
+                "type": "boolean"
+              },
+              "reservations": {
+                "type": "boolean"
+              },
+              "rentals": {
+                "type": "boolean"
+              },
+              "invoices": {
+                "type": "boolean"
+              },
+              "emails": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "licences",
+              "consents",
+              "reservations",
+              "rentals",
+              "invoices",
+              "emails"
+            ]
+          }
+        },
+        "required": [
+          "format_version",
+          "generated_at",
+          "account",
+          "profile",
+          "licences",
+          "consents",
+          "reservations",
+          "rentals",
+          "invoices",
+          "emails",
+          "truncated"
+        ]
+      },
+      "DeletionRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "password",
+          "confirm"
+        ],
+        "properties": {
+          "password": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "description": "The account's current password."
+          },
+          "confirm": {
+            "type": "string",
+            "enum": [
+              "DELETE"
+            ]
+          }
+        }
+      },
+      "DeletionResult": {
+        "type": "object",
+        "required": [
+          "status",
+          "requested_at",
+          "deleted",
+          "anonymised",
+          "kept"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ACCEPTED"
+            ]
+          },
+          "requested_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "deleted": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "anonymised": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "kept": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "item",
+                "reason",
+                "until"
+              ],
+              "properties": {
+                "item": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "until": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
       }
     }
   }

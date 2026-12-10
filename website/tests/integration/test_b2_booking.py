@@ -59,6 +59,7 @@ def test_rates_shape_and_br2_ladder():
     assert {k: (v["daily_rate"], v["overdue_hourly_rate"]) for k, v in rates.items()} == {
         "ECONOMY_SEDAN": (1500, 150), "FAMILY_SUV": (2500, 300), "PREMIUM_VAN": (3500, 450)}
     for c in body["classes"]:
+        assert c["rates"]                                                # B7: a rate per branch
         assert c["overdue_ladder"] == [{"hours": h, "total": h * c["overdue_hourly_rate"]} for h in range(1, 7)]
         assert c["model"] and c["seats"] > 0 and c["transmissions"]
     pairs = {frozenset((f["from"], f["to"])) for f in body["dropoff_fees"]}
@@ -310,7 +311,7 @@ def test_new_fleet_vehicle_reaches_booking_copy_and_is_bookable(cust, fleet_admi
         assert psql(f"SELECT plate || '/' || branch FROM booking.vehicles WHERE id = {vid}") == f"{plate}/NAIA"
         _, s, e = free_window()
         q = httpx.post(f"{GW}/api/v1/quotes", json=window_body(vid, s, e))
-        assert q.status_code == 200 and q.json()["lines"][0]["unit_amount"] == 3500.0
+        assert q.status_code == 200 and q.json()["lines"][0]["unit_amount"] == 4200.0
         assert reserve(cust, vid, s, e).status_code == 201
     finally:
         assert httpx.patch(f"{GW}/api/v1/vehicles/{vid}", headers=h, json={"status": "RETIRED"}).status_code == 200
