@@ -80,7 +80,8 @@ def test_service_cannot_read_other_schemas(role, other):
     ("fleet_svc", "UPDATE fleet.rate_card SET daily_rate = 1 WHERE false"),      # B2: read-only card
     ("fleet_svc", "UPDATE fleet.branch_rates SET daily_rate = 1 WHERE false"),   # B7: read-only too
     ("fleet_svc", "DELETE FROM fleet.branch_rates WHERE false"),                 # B7-2: append-only, no DELETE
-    ("fleet_svc", "INSERT INTO fleet.dropoff_fees VALUES ('MKT', 'QC', 0)"),
+    ("fleet_svc", "UPDATE fleet.dropoff_fees SET fee = 1 WHERE false"),         # B7X-1: append-only, no UPDATE
+    ("fleet_svc", "DELETE FROM fleet.dropoff_fees WHERE false"),                 # ... and no DELETE
     ("fleet_svc", "DELETE FROM fleet.branches WHERE false"),
     ("fleet_svc", "UPDATE fleet.audit_log SET action = 'x' WHERE false"),
 ])
@@ -104,6 +105,31 @@ def test_branch_rates_insert_refused_for_past_and_today(d):
 def test_branch_rates_insert_allowed_for_a_future_date():
     out = ok("fleet_svc", "BEGIN; " + RATE_INSERT.format(d=f"{MANILA_TODAY} + 5") + "; ROLLBACK;")
     assert "INSERT 0 1" in out, out
+
+
+FEE_INSERT = ("INSERT INTO fleet.dropoff_fees (branch_a, branch_b, effective_from, fee) "
+              "VALUES ('MKT', 'QC', {d}, {fee})")
+
+
+@pytest.mark.parametrize("d", ["'2020-01-01'", "'2026-12-01'", MANILA_TODAY])
+def test_dropoff_fees_insert_refused_for_past_and_today(d):
+    """B7X-1: fleet_svc may INSERT a drop-off fee row only for a date after today (Asia/Manila), by RLS."""
+    r = as_role("fleet_svc", "BEGIN; " + FEE_INSERT.format(d=d, fee=500) + "; ROLLBACK;")
+    assert r.returncode != 0 and "row-level security" in r.stderr, (d, r.stdout, r.stderr)
+
+
+def test_dropoff_fees_insert_allowed_for_a_future_date():
+    day = f"{MANILA_TODAY} + 5"
+    try:
+        out = ok("fleet_svc", FEE_INSERT.format(d=day, fee=500))
+        assert "INSERT 0 1" in out, out
+    finally:
+        psql(f"DELETE FROM fleet.dropoff_fees WHERE effective_from = {day}")
+
+
+def test_dropoff_fees_future_insert_with_null_fee_refused():
+    r = as_role("fleet_svc", "BEGIN; " + FEE_INSERT.format(d=f"{MANILA_TODAY} + 5", fee="NULL") + "; ROLLBACK;")
+    assert r.returncode != 0 and "row-level security" in r.stderr, (r.stdout, r.stderr)
 
 
 def test_service_cannot_disable_rls():

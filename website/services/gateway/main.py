@@ -72,6 +72,7 @@ ROUTES = [
     # B2: fleet service (D-25) and the booking lifecycle
     ("GET", re.compile(r"^/api/v1/rates$"), "fleet", "/v1/rates", PUBLIC, ()),
     ("PUT", re.compile(r"^/api/v1/rates$"), "fleet", "/v1/rates", OWNER_ADMIN, ()),   # B7-2
+    ("PUT", re.compile(r"^/api/v1/rates/dropoff-fees$"), "fleet", "/v1/rates/dropoff-fees", OWNER_ADMIN, ()),   # B7X-1
     ("GET", re.compile(r"^/api/v1/branches$"), "fleet", "/v1/branches", PUBLIC, ()),
     ("POST", re.compile(r"^/api/v1/quotes$"), "booking", "/v1/quotes", PUBLIC, ()),
     ("GET", re.compile(r"^/api/v1/reservations$"), "booking", "/v1/reservations", CUSTOMER, ()),
