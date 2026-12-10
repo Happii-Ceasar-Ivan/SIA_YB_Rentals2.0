@@ -82,6 +82,24 @@ def test_cors_allows_site_origin_only():
     assert simple.headers.get("access-control-allow-origin") is None
 
 
+def test_cors_preflight_allows_put_from_site_origin():
+    """B7-2: PUT /api/v1/rates is called from the admin page."""
+    r = httpx.options(GW + "/api/v1/rates", headers={
+        "Origin": SITE, "Access-Control-Request-Method": "PUT",
+        "Access-Control-Request-Headers": "content-type,authorization"})
+    assert r.status_code == 200
+    assert r.headers["access-control-allow-origin"] == SITE
+    assert "PUT" in r.headers["access-control-allow-methods"]
+
+
+def test_cors_exposes_retry_after_on_a_real_request():
+    """B7-9a: a browser may read Retry-After on a 429 only if the gateway exposes it."""
+    r = httpx.get(GW + AVAIL, headers={"Origin": SITE})
+    assert r.headers["access-control-allow-origin"] == SITE
+    exposed = [h.strip() for h in r.headers["access-control-expose-headers"].lower().split(",")]
+    assert "retry-after" in exposed
+
+
 def test_traceparent_kept_and_request_id_echoed():
     trace_id = secrets.token_hex(16)
     r = httpx.get(GW + AVAIL, headers={"traceparent": f"00-{trace_id}-{secrets.token_hex(8)}-01",

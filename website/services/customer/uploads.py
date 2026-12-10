@@ -126,3 +126,17 @@ async def presign_view(key: str) -> str:
     """Short-lived (VIEW_TTL_S) presigned GET URL, for staff review only."""
     return await asyncio.to_thread(
         _state["public"].presigned_get_object, _bucket(), key, timedelta(seconds=VIEW_TTL_S))
+
+
+def _delete_user_objects_sync(user_id: str) -> int:
+    """Remove every object under licences/{user_id}/ (attached images and never-attached uploads). Returns the count."""
+    client, bucket = _state["internal"], _bucket()
+    keys = [o.object_name for o in client.list_objects(bucket, prefix=f"licences/{user_id}/", recursive=True)]
+    for key in keys:
+        client.remove_object(bucket, key)
+    return len(keys)
+
+
+async def delete_user_objects(user_id: str) -> int:
+    """B7-6b: erase a deleted customer's licence images. Raises on a MinIO error; the caller retries later."""
+    return await asyncio.to_thread(_delete_user_objects_sync, user_id)

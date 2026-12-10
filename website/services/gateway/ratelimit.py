@@ -22,12 +22,14 @@ LIMITS = {
     "quote": _limit("RL_QUOTE_PER_MIN", 60),                    # per IP
     "booking_user": _limit("RL_BOOKING_USER_PER_MIN", 10),      # per signed-in user
     "booking_ip": _limit("RL_BOOKING_IP_PER_MIN", 60),          # per IP
+    "desk_lookup_user": _limit("RL_DESK_LOOKUP_USER_PER_MIN", 30),   # B7-4 booking lookup, per signed-in user
 }
 # (method, upstream path template) -> [(limit name, who is counted)]
 RULES = {
     ("GET", "/v1/vehicles/availability"): [("availability", "ip")],
     ("POST", "/v1/quotes"): [("quote", "ip")],
     ("POST", "/v1/reservations"): [("booking_ip", "ip"), ("booking_user", "user")],
+    ("GET", "/v1/branches/{id}/bookings"): [("desk_lookup_user", "user")],
 }
 
 

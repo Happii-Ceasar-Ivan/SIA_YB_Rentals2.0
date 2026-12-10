@@ -13,3 +13,10 @@
 .venv/
 __pycache__/
 *.pyc
+
+# Local-only evidence, OS and editor noise
+/website/results/
+.DS_Store
+Thumbs.db
+*.log
+.vscode/

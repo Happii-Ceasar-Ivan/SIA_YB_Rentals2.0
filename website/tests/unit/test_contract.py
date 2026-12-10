@@ -1,4 +1,4 @@
-"""Contract file vs gateway ROUTES (parsed from source text, not imported)."""
+﻿"""Contract file vs gateway ROUTES (parsed from source text, not imported)."""
 import ast
 import json
 import re
@@ -54,7 +54,7 @@ def _ops(doc):
 def test_valid_json_and_version():
     doc = _contract()
     assert doc["openapi"] == "3.1.0"
-    assert doc["info"]["version"] == "1.0.0-b6"   # B6: deliberate bump (B6-5, B6-6, B6-9 added)
+    assert doc["info"]["version"] == "1.0.0-b7"   # B7: deliberate bump (per-branch rates; B6: B6-5, B6-6, B6-9 added)
     assert doc["servers"] == [{"url": "/"}]
     assert {"bearerAuth", "refreshCookie", "csrfHeader"} <= set(doc["components"]["securitySchemes"])
 

@@ -11,13 +11,14 @@ import json
 import logging
 import uuid
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from typing import Literal
 
 import asyncpg
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from rules.pms import pms_status
 from rules.pricing import overdue_ladder
@@ -58,6 +59,32 @@ class VehiclePatch(BaseModel):
     branch: Branch | None = None
     status: VehicleStatus | None = None
     odometer_km: int | None = Field(default=None, ge=0, le=2_000_000)
+
+class RateIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    branch: Branch
+    vehicle_class: VehicleClass
+    daily_rate: Decimal = Field(gt=0, le=100000, max_digits=10, decimal_places=2)
+    overdue_hourly_rate: Decimal = Field(gt=0, le=10000, max_digits=10, decimal_places=2)
+
+
+class RatesPut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    effective_from: date
+    rates: list[RateIn] = Field(min_length=1, max_length=9)
+
+
+class _RateConflict(Exception):
+    def __init__(self, rate: "RateIn", effective_from: date):
+        self.rate, self.effective_from = rate, effective_from
+
+
+MANILA = timezone(timedelta(hours=8))
+
+
+def _manila_today() -> date:
+    return datetime.now(MANILA).date()
+
 
 setup_logging("fleet")
 state: dict = {}
@@ -110,16 +137,20 @@ async def internal_audit(request: Request, q: AuditQuery = Depends()):
 
 @app.get("/v1/rates")
 async def rates():
+    """B7: a rate per (branch, class), newest row effective today. The class-level numbers are the
+    lowest across branches (the "from" price). The rental itself is priced at the pickup branch."""
     async with state["pool"].acquire() as conn:
         classes = await conn.fetch(
-            """SELECT c.code, c.model, c.seats, c.transmissions, r.effective_from,
-                      r.daily_rate, r.overdue_hourly_rate
-               FROM fleet.vehicle_classes c
+            "SELECT code, model, seats, transmissions FROM fleet.vehicle_classes ORDER BY sort_order")
+        branch_rates = await conn.fetch(
+            """SELECT b.code AS branch, c.code AS vehicle_class, r.effective_from, r.daily_rate, r.overdue_hourly_rate
+               FROM fleet.branches b CROSS JOIN fleet.vehicle_classes c
                JOIN LATERAL (SELECT effective_from, daily_rate, overdue_hourly_rate
-                             FROM fleet.rate_card rc
-                             WHERE rc.vehicle_class = c.code AND rc.effective_from <= current_date
+                             FROM fleet.branch_rates br
+                             WHERE br.branch = b.code AND br.vehicle_class = c.code
+                               AND br.effective_from <= $1
                              ORDER BY effective_from DESC LIMIT 1) r ON true
-               ORDER BY c.sort_order""")
+               ORDER BY b.sort_order, c.sort_order""", _manila_today())
         fees = await conn.fetch(
             """SELECT f.branch_a, f.branch_b, f.fee FROM fleet.dropoff_fees f
                JOIN fleet.branches a ON a.code = f.branch_a JOIN fleet.branches b ON b.code = f.branch_b
@@ -129,15 +160,86 @@ async def rates():
     for f in fees:  # list each pair once, in branch display order (QC, MKT, NAIA)
         a, b = sorted((f["branch_a"], f["branch_b"]), key=order.get)
         pairs.append({"from": a, "to": b, "fee": None if f["fee"] is None else float(f["fee"])})
+    by_class: dict[str, list] = {}
+    for r in branch_rates:          # already in branch order; a (branch, class) with no row is left out
+        by_class.setdefault(r["vehicle_class"], []).append(r)
+    out = []
+    for c in classes:
+        rows = by_class.get(c["code"])
+        if not rows:                # no priceable branch for this class
+            continue
+        hourly = min(r["overdue_hourly_rate"] for r in rows)
+        out.append({"vehicle_class": c["code"], "model": c["model"], "seats": c["seats"],
+                    "transmissions": list(c["transmissions"]),
+                    "daily_rate": float(min(r["daily_rate"] for r in rows)),
+                    "overdue_hourly_rate": float(hourly), "overdue_ladder": overdue_ladder(hourly),
+                    "rates": [{"branch": r["branch"], "daily_rate": float(r["daily_rate"]),
+                               "overdue_hourly_rate": float(r["overdue_hourly_rate"]),
+                               "effective_from": r["effective_from"].isoformat()} for r in rows]})
     return _json({
-        "effective_from": max(r["effective_from"] for r in classes).isoformat() if classes else None,
+        "effective_from": max(r["effective_from"] for r in branch_rates).isoformat() if branch_rates else None,
         "currency": "PHP",
-        "classes": [{"vehicle_class": r["code"], "model": r["model"], "seats": r["seats"],
-                     "transmissions": list(r["transmissions"]), "daily_rate": float(r["daily_rate"]),
-                     "overdue_hourly_rate": float(r["overdue_hourly_rate"]),
-                     "overdue_ladder": overdue_ladder(r["overdue_hourly_rate"])} for r in classes],
+        "classes": out,
         "dropoff_fees": pairs,
     })
+
+
+def _rate_json(daily, hourly, effective_from=None) -> dict:
+    out = {"daily_rate": float(daily), "overdue_hourly_rate": float(hourly)}
+    return out if effective_from is None else {"effective_from": effective_from.isoformat()} | out
+
+
+@app.put("/v1/rates")
+async def put_rates(body: RatesPut, request: Request):
+    """FR-ADM-003 / BR8: owner schedules rates from a future Manila date; append-only, one audit row per new row."""
+    ident = identity(request)
+    if ident.role != "owner_admin":
+        return problem(403, "Forbidden")
+    if body.effective_from <= _manila_today():
+        return problem(422, "effective_from must be after today (Asia/Manila)")
+    pairs = [(r.branch, r.vehicle_class) for r in body.rates]
+    if len(set(pairs)) != len(pairs):
+        return problem(422, "Each branch and class may appear once")
+    scheduled, unchanged = [], []
+    try:
+        async with state["pool"].acquire() as conn:
+            async with conn.transaction():
+                for r in body.rates:
+                    before = await conn.fetchrow(
+                        """SELECT effective_from, daily_rate, overdue_hourly_rate FROM fleet.branch_rates
+                           WHERE branch = $1 AND vehicle_class = $2 AND effective_from < $3
+                           ORDER BY effective_from DESC LIMIT 1""", r.branch, r.vehicle_class, body.effective_from)
+                    prev = None if before is None else _rate_json(
+                        before["daily_rate"], before["overdue_hourly_rate"], before["effective_from"])
+                    item = {"branch": r.branch, "vehicle_class": r.vehicle_class} | _rate_json(
+                        r.daily_rate, r.overdue_hourly_rate)
+                    new = await conn.fetchrow(
+                        """INSERT INTO fleet.branch_rates (branch, vehicle_class, effective_from, daily_rate,
+                                                           overdue_hourly_rate)
+                           VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING RETURNING branch""",
+                        r.branch, r.vehicle_class, body.effective_from, r.daily_rate, r.overdue_hourly_rate)
+                    if new is None:     # the natural key exists: same values = a repeat, different = conflict
+                        cur = await conn.fetchrow(
+                            """SELECT daily_rate, overdue_hourly_rate FROM fleet.branch_rates
+                               WHERE branch = $1 AND vehicle_class = $2 AND effective_from = $3""",
+                            r.branch, r.vehicle_class, body.effective_from)
+                        if (cur["daily_rate"], cur["overdue_hourly_rate"]) != (r.daily_rate, r.overdue_hourly_rate):
+                            raise _RateConflict(r, body.effective_from)
+                        unchanged.append(item)
+                        continue
+                    await _audit(conn, ident.user_id, "rate.schedule",
+                                 f"{r.branch}:{r.vehicle_class}:{body.effective_from.isoformat()}",
+                                 {"effective_from": body.effective_from.isoformat(), "before": prev,
+                                  "after": _rate_json(r.daily_rate, r.overdue_hourly_rate)}, entity="rate")
+                    scheduled.append(item | {"previous": prev})
+    except _RateConflict as c:
+        return problem(409, "A different rate is already scheduled for that date",
+                       branch=c.rate.branch, vehicle_class=c.rate.vehicle_class,
+                       effective_from=c.effective_from.isoformat())
+    except (asyncpg.InsufficientPrivilegeError, asyncpg.exceptions.DataError):
+        return problem(422, "Rate not accepted")
+    return _json({"effective_from": body.effective_from.isoformat(), "currency": "PHP",
+                  "scheduled": scheduled, "unchanged": unchanged})
 
 
 @app.get("/v1/branches")
@@ -159,10 +261,10 @@ def _public(row) -> dict:
                                 "odometer_at_last_pms")} | {"since_pms_km": since, "pms_status": pms_status(since)}
 
 
-async def _audit(conn, actor: str, action: str, entity_id: str, details: dict) -> None:
+async def _audit(conn, actor: str, action: str, entity_id: str, details: dict, entity: str = "vehicle") -> None:
     await conn.execute(
         """INSERT INTO fleet.audit_log (actor, action, entity, entity_id, details)
-           VALUES ($1, $2, 'vehicle', $3, $4::jsonb)""", actor, action, entity_id, json.dumps(details))
+           VALUES ($1, $2, $3, $4, $5::jsonb)""", actor, action, entity, entity_id, json.dumps(details))
 
 
 async def _enqueue(conn, row, suffix: str = "") -> None:

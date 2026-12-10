@@ -58,6 +58,7 @@ def test_service_roles_are_not_privileged():
                                         ("fleet_svc", "booking.reservations"),
                                         ("fleet_svc", "customer.users"),
                                         ("booking_svc", "fleet.rate_card"),
+                                        ("booking_svc", "fleet.branch_rates"),
                                         ("customer_svc", "fleet.branches"),
                                         ("fleet_svc", "booking.vehicles"),
                                         ("booking_svc", "fleet.vehicles")])
@@ -77,6 +78,8 @@ def test_service_cannot_read_other_schemas(role, other):
     ("billing_svc", "ALTER TABLE billing.payments DROP CONSTRAINT payments_gateway_ref_key"),
     ("notification_svc", "DELETE FROM notification.failures WHERE false"),
     ("fleet_svc", "UPDATE fleet.rate_card SET daily_rate = 1 WHERE false"),      # B2: read-only card
+    ("fleet_svc", "UPDATE fleet.branch_rates SET daily_rate = 1 WHERE false"),   # B7: read-only too
+    ("fleet_svc", "DELETE FROM fleet.branch_rates WHERE false"),                 # B7-2: append-only, no DELETE
     ("fleet_svc", "INSERT INTO fleet.dropoff_fees VALUES ('MKT', 'QC', 0)"),
     ("fleet_svc", "DELETE FROM fleet.branches WHERE false"),
     ("fleet_svc", "UPDATE fleet.audit_log SET action = 'x' WHERE false"),
@@ -84,6 +87,23 @@ def test_service_cannot_read_other_schemas(role, other):
 def test_service_cannot_delete_truncate_or_change_schema(role, sql):
     r = as_role(role, sql)
     assert r.returncode != 0 and ("permission denied" in r.stderr or "must be owner" in r.stderr), r.stderr
+
+
+MANILA_TODAY = "(now() AT TIME ZONE 'Asia/Manila')::date"
+RATE_INSERT = ("INSERT INTO fleet.branch_rates (branch, vehicle_class, effective_from, daily_rate, overdue_hourly_rate) "
+               "VALUES ('QC', 'PREMIUM_VAN', {d}, 3600, 450)")
+
+
+@pytest.mark.parametrize("d", ["'2020-01-01'", "'2026-12-01'", MANILA_TODAY])
+def test_branch_rates_insert_refused_for_past_and_today(d):
+    """B7-2: fleet_svc may INSERT a rate row only for a date after today (Asia/Manila), by RLS."""
+    r = as_role("fleet_svc", "BEGIN; " + RATE_INSERT.format(d=d) + "; ROLLBACK;")
+    assert r.returncode != 0 and "row-level security" in r.stderr, (d, r.stdout, r.stderr)
+
+
+def test_branch_rates_insert_allowed_for_a_future_date():
+    out = ok("fleet_svc", "BEGIN; " + RATE_INSERT.format(d=f"{MANILA_TODAY} + 5") + "; ROLLBACK;")
+    assert "INSERT 0 1" in out, out
 
 
 def test_service_cannot_disable_rls():
@@ -119,7 +139,7 @@ def test_customer_schema_rls_forced_on_every_table():
     rows = psql("""SELECT c.relname || ':' || c.relrowsecurity || ':' || c.relforcerowsecurity
                    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
                    WHERE c.relkind = 'r' AND n.nspname = 'customer' ORDER BY 1""").splitlines()
-    assert len(rows) == 8, rows   # users, profiles, licences, consents, refresh_tokens, password_resets, audit_log, outbox
+    assert len(rows) == 9, rows   # users, profiles, licences, consents, refresh_tokens, password_resets, audit_log, outbox, deletion_requests (B7-6b)
     assert all(r.endswith(":true:true") for r in rows), rows
 
 
@@ -165,7 +185,7 @@ def test_fleet_schema_rls_forced_on_every_table():
     rows = psql("""SELECT c.relname || ':' || c.relrowsecurity || ':' || c.relforcerowsecurity
                    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
                    WHERE c.relkind = 'r' AND n.nspname = 'fleet' ORDER BY 1""").splitlines()
-    assert len(rows) == 8, rows   # + fleet.vehicles (D-26), B4: + maintenance_records
+    assert len(rows) == 9, rows   # + fleet.vehicles (D-26), B4: + maintenance_records, B7: + branch_rates
     assert all(r.endswith(":true:true") for r in rows), rows
 
 
@@ -265,7 +285,10 @@ def test_outbox_is_the_only_deletable_table_and_truncate_stays_denied(schema):
                          WHERE c.relkind = 'r' AND n.nspname IN ('booking','billing','fleet','rental','customer',
                                                                  'notification','reporting')
                            AND has_table_privilege('{role}', c.oid, 'DELETE')""")
-    assert deletable == f"{schema}.outbox", deletable          # audit_log, payments, invoices, rentals ...: no DELETE
+    expected = {f"{schema}.outbox"}
+    if schema == "customer":     # B7-6b: only the erasure of a deleted customer's own rows (RESTRICTIVE policies, see below)
+        expected |= {"customer.profiles", "customer.licences", "customer.refresh_tokens", "customer.password_resets"}
+    assert set(deletable.split(",")) == expected, deletable    # audit_log, consents, payments, invoices, rentals ...: no DELETE
     r = as_role(role, f"TRUNCATE {schema}.outbox")
     assert r.returncode != 0 and "permission denied" in r.stderr, r.stderr
     # the delete policy is RESTRICTIVE (ANDed with the FOR ALL policy) and checks published_at
@@ -279,3 +302,42 @@ def test_unrelayed_outboxes_stay_without_delete():
     a relayed one with the B6 staff-change alert: it is covered by RELAYED above.)"""
     for role, table in (("notification_svc", "notification.outbox"),):
         assert psql(f"SELECT has_table_privilege('{role}', '{table}', 'DELETE')") == "f", role
+
+
+# ---- B7-6b: customer erasure. DELETE only on the rows of a DELETED user ----------------------
+ERASED = ("profiles", "licences", "refresh_tokens", "password_resets")
+
+
+@pytest.mark.parametrize("table", ERASED)
+def test_customer_svc_delete_touches_no_row_of_a_live_user(table):
+    out = ok("customer_svc", f"BEGIN; DELETE FROM customer.{table} WHERE user_id IN "
+                             f"(SELECT id FROM customer.users WHERE status <> 'DELETED'); ROLLBACK;")
+    assert "DELETE 0" in out.splitlines(), out
+
+
+@pytest.mark.parametrize("table", ERASED)
+def test_erasure_delete_policy_is_restrictive(table):
+    pol = psql(f"""SELECT permissive || ':' || cmd FROM pg_policies WHERE schemaname = 'customer'
+                   AND tablename = '{table}' AND policyname = '{table}_delete_deleted_user_only'""")
+    assert pol == "RESTRICTIVE:DELETE", pol
+
+
+def test_customer_svc_still_append_only_on_consents_and_audit_log():
+    for sql in ("DELETE FROM customer.audit_log WHERE false", "UPDATE customer.audit_log SET action = 'x' WHERE false",
+                "DELETE FROM customer.consents WHERE false", "UPDATE customer.consents SET granted = false WHERE false",
+                "DELETE FROM customer.users WHERE false", "DELETE FROM customer.deletion_requests WHERE false",
+                "TRUNCATE customer.profiles"):
+        r = as_role("customer_svc", sql)
+        assert r.returncode != 0 and "permission denied" in r.stderr, (sql, r.stderr)
+
+
+def test_deletion_requests_has_forced_rls_and_the_deleted_status_exists():
+    assert psql("SELECT relrowsecurity || ':' || relforcerowsecurity FROM pg_class "
+                "WHERE oid = 'customer.deletion_requests'::regclass") == "true:true"
+    assert psql("SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = 'customer.users'::regclass "
+                "AND contype = 'c' AND pg_get_constraintdef(oid) LIKE '%ACTIVE%'").count("DELETED") == 1
+
+
+def test_booking_svc_still_has_no_delete_and_the_exclude_constraint_stays():
+    assert psql("SELECT has_table_privilege('booking_svc', 'booking.reservations', 'DELETE')") == "f"
+    assert psql("SELECT contype::text FROM pg_constraint WHERE conname = 'no_double_booking'") == "x"

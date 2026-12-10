@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import re
+import uuid
 from contextlib import asynccontextmanager
 from datetime import date
 from typing import Optional
@@ -19,9 +20,10 @@ from shared.internal_guard import InternalKeyMiddleware
 from shared.internal_key import key_from_env
 from shared.authz import BadIdentity, identity
 from shared.audit_read import SERVICES, AuditQuery, manila_bounds, merge_page, read_audit
+from shared import privacy
 from shared.common import create_pool, problem
 from shared.redact import mask, redact, redact_it, redact_owner
-from shared.consume import declare_retry_queues, inject_test_fault, retry_or_dead_letter
+from shared.consume import consume_with_dlq, declare_retry_queues, inject_test_fault, retry_or_dead_letter
 from shared.events import EventBus
 from shared.logging import (TraceLogMiddleware, mask_error, outgoing_headers, reset_context,
                             set_context_from_headers, setup_logging)
@@ -43,7 +45,10 @@ DLQS = {"notification.dlq": QUEUE, "rental.booking.q.dlq": "rental.booking.q",
         "reporting.q.dlq": "reporting.q",
         # B6-7a: booking's and billing's older consumers now use consume_with_dlq too
         "booking.payment.q.dlq": "booking.payment.q", "booking.fleet.q.dlq": "booking.fleet.q",
-        "billing.booking.q.dlq": "billing.booking.q"}   # dead-letter queue -> the queue its messages came from
+        "billing.booking.q.dlq": "billing.booking.q",
+        # B7-6c: the customer-deletion consumers (anonymise the customer id)
+        "booking.customer.q.dlq": "booking.customer.q", "billing.customer.q.dlq": "billing.customer.q",
+        "rental.customer.q.dlq": "rental.customer.q", "notification.customer.q.dlq": "notification.customer.q"}   # dead-letter queue -> the queue its messages came from
 MAX_PEEK = 500
 SITE_ORIGIN = os.environ.get("SITE_ORIGIN", "")
 
@@ -174,6 +179,7 @@ async def lifespan(app: FastAPI):
                                             "fleet.maintenance.due", "fleet.damage.reported",
                                             "customer.staff.changed"])
     await queue.consume(handle)
+    await consume_with_dlq(bus, "notification.customer.q", [privacy.QUEUE_BINDING], on_customer_deleted)
     try:
         yield
     finally:
@@ -213,6 +219,28 @@ async def internal_audit(request: Request, q: AuditQuery = Depends()):
     if not identity(request).internal:
         return problem(403, "Forbidden")
     return await read_audit(pool, "notification", q)
+
+
+# ---- B7-6: privacy export and summary (service-internal; read-only) ----------------------------------------------
+@app.get("/internal/v1/customers/{customer_id}/privacy-export")
+async def privacy_export(customer_id: uuid.UUID, request: Request):
+    """B7-6a: the emails sent to this customer (template, status, times only: no address, no body) for the data
+    export (at most 1000, newest first). Internal only: any identity headers -> 403."""
+    if not identity(request).internal:
+        return problem(403, "Forbidden")
+    rows = await pool.fetch(
+        "SELECT template, status, created_at, sent_at FROM notification.emails WHERE recipient_ref = $1 "
+        "ORDER BY created_at DESC, id DESC LIMIT $2", str(customer_id), privacy.FETCH_LIMIT)
+    kept, cut = privacy.cap(rows)
+    return {"emails": [dict(r) for r in kept], "truncated": {"emails": cut}}
+
+
+@app.get("/internal/v1/customers/{customer_id}/privacy-summary")
+async def privacy_summary(customer_id: uuid.UUID, request: Request):
+    """B7-6b refusal check: notification holds nothing that blocks a deletion."""
+    if not identity(request).internal:
+        return problem(403, "Forbidden")
+    return {"open": 0}
 
 
 async def _depth(name: str) -> int:
@@ -304,6 +332,22 @@ async def _peek(queue: str, upto: int) -> list:
         return views
     finally:
         await ch.close()
+
+
+async def on_customer_deleted(payload: dict, routing_key: str) -> None:
+    """B7-6c (RA 10173): customer.deletion.requested -> email log rows of that customer carry the placeholder.
+    A role name is never a UUID, so this cannot touch staff rows or break UNIQUE (message_id, template, recipient_ref)
+    for them. Idempotent."""
+    cid = privacy.deletion_event_customer(payload)
+    async with pool.acquire() as conn:
+        async with conn.transaction():
+            n = int((await conn.execute("UPDATE notification.emails SET recipient_ref = $2 WHERE recipient_ref = $1",
+                                        cid, privacy.DELETED_CUSTOMER_ID)).split()[-1])
+            if n > 0:
+                await conn.execute(
+                    "INSERT INTO notification.audit_log(actor, action, entity, entity_id, details) "
+                    "VALUES ('system', $1, 'customer', $2, $3::jsonb)", privacy.AUDIT_ACTION, cid,
+                    json.dumps({"rows": n, "message_id": payload.get("event_id")}))
 
 
 async def _audit(actor: str, action: str, entity_id: str, details: dict) -> None:
