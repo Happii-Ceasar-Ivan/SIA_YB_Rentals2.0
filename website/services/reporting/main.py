@@ -22,6 +22,7 @@ from fastapi import Depends, FastAPI, Query, Request
 from fastapi.responses import Response
 
 from reporting import util
+from reporting.purge import run_purge
 from shared.internal_guard import InternalKeyMiddleware
 from shared.internal_key import key_from_env
 from shared.authz import BadIdentity, identity
@@ -30,6 +31,7 @@ from shared.common import create_pool, problem
 from shared.consume import consume_with_dlq
 from shared.events import EventBus
 from shared.logging import TraceLogMiddleware, outgoing_headers, setup_logging
+from shared.purge import PurgeLoop
 
 setup_logging("reporting")
 log = logging.getLogger("reporting")
@@ -231,9 +233,12 @@ async def lifespan(app: FastAPI):
                 await c.post("/internal/v1/vehicles/resync", headers=outgoing_headers())
     except Exception:
         log.warning("fleet resync at start failed; the fleet figures fill as vehicles change")
+    state["purge"] = PurgeLoop(lambda: run_purge(state["pool"]))      # B7X-3: dry-run unless RETENTION_PURGE_DRY_RUN=false
+    state["purge"].start()
     try:
         yield
     finally:
+        await state["purge"].stop()
         await bus.close()
         await state["pool"].close()
 

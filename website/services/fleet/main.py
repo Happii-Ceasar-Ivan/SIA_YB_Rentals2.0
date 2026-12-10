@@ -20,6 +20,7 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 
+from fleet.purge import run_purge
 from rules.pms import pms_status
 from rules.pricing import overdue_ladder
 from shared.internal_guard import InternalKeyMiddleware
@@ -30,6 +31,7 @@ from shared.common import create_pool, problem
 from shared.consume import consume_with_dlq
 from shared.events import EventBus
 from shared.outbox import OutboxRelay, enqueue
+from shared.purge import PurgeLoop
 from shared.logging import TraceLogMiddleware, setup_logging
 
 Branch = Literal["QC", "MKT", "NAIA"]
@@ -118,7 +120,10 @@ async def lifespan(app: FastAPI):
     state["relay"].start()
     await consume_with_dlq(bus, "fleet.rental.q", ["rental.released", "rental.overdue", "rental.returned"],
                            _on_rental_event)
+    state["purge"] = PurgeLoop(lambda: run_purge(state["pool"]))      # B7X-3: dry-run unless RETENTION_PURGE_DRY_RUN=false
+    state["purge"].start()
     yield
+    await state["purge"].stop()
     await state["relay"].stop()
     await bus.close()
     await state["pool"].close()
