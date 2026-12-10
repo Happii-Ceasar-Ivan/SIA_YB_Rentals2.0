@@ -619,7 +619,7 @@ async def my_reservations(request: Request, mine: bool = False):
 
 
 # ---- B7-4: desk booking lookup (read-only; GET /v1/branches/{branch}/bookings) -----------------------------------
-NAME_CANDIDATE_CAP = 500        # name search looks only at the customers of this branch's reservations (cap, D-B7-4)
+NAME_CANDIDATE_CAP = 500        # name search looks at the 500 customers with the most recent reservations at this branch (cap, D-56)
 
 
 class DeskBookingRow(BaseModel):
@@ -709,8 +709,9 @@ async def desk_booking_search(branch: Branch, request: Request, q: str = Query("
                 ors.append(f"regexp_replace(upper(v.plate), '[^A-Z0-9]', '', 'g') LIKE '%' || ${len(args)} || '%'")
             if parsed.name_q:
                 cands = await conn.fetch(
-                    f"SELECT DISTINCT r.customer_id {join} WHERE {scope} AND r.customer_id ~ '^[0-9a-f-]{{36}}$' "
-                    f"ORDER BY 1 LIMIT {NAME_CANDIDATE_CAP}", branch)
+                    f"SELECT r.customer_id {join} WHERE {scope} AND r.customer_id ~ '^[0-9a-f-]{{36}}$' "
+                    f"GROUP BY r.customer_id ORDER BY max(r.created_at) DESC, r.customer_id LIMIT {NAME_CANDIDATE_CAP}",
+                    branch)
                 matched = await _customer_names([c["customer_id"] for c in cands], parsed.name_q)
                 args.append(list(matched))
                 ors.append(f"r.customer_id = ANY(${len(args)}::text[])")
