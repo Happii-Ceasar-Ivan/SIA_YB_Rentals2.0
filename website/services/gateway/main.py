@@ -68,6 +68,7 @@ BRANCH_ID = r"QC|MKT|NAIA"
 # (method, raw path regex, upstream service, upstream path template, allowed roles, options)
 ROUTES = [
     ("GET", re.compile(r"^/api/v1/vehicles/availability$"), "booking", "/v1/vehicles/availability", PUBLIC, ()),
+    ("GET", re.compile(r"^/api/v1/vehicles/showcase$"), "booking", "/v1/vehicles/showcase", PUBLIC, ()),
     ("POST", re.compile(r"^/api/v1/reservations$"), "booking", "/v1/reservations", CUSTOMER, ()),
     # B2: fleet service (D-25) and the booking lifecycle
     ("GET", re.compile(r"^/api/v1/rates$"), "fleet", "/v1/rates", PUBLIC, ()),

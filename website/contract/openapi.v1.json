@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "YB Rental public API",
-    "version": "1.0.0-b7",
+    "version": "1.1.0-3d",
     "description": "Public API behind the gateway at /api/v1. Errors are application/problem+json. Roles: customer, branch_staff, fleet_admin, owner_admin, it_admin. Branch values are short codes `QC`, `MKT`, `NAIA` everywhere (D-24, B2 contract change: B1 used branch names). Gateway-level responses on every route: 413 body over 64 KiB, 502/504 upstream; protected routes also 401 and 403; staff routes also 503 when the session check store is down (fail closed). Optional request headers `traceparent` and `X-Request-ID` are echoed back. Responses carry `Cache-Control: no-store`."
   },
   "servers": [
@@ -40,6 +40,100 @@
     }
   ],
   "paths": {
+    "/api/v1/vehicles/showcase": {
+      "get": {
+        "operationId": "getVehicleShowcase",
+        "summary": "Sample cars for the 3D showcase",
+        "x-roles": [
+          "public"
+        ],
+        "description": "Display only: the cars that have a 3D look (not RETIRED), labelled `sample cars`. Exactly five fields per car; no id, status, odometer, branch or stock, so it says nothing about what is free to rent. No query parameters. Rate limited per IP.",
+        "tags": [
+          "Booking"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Sample cars.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Showcase"
+                },
+                "example": {
+                  "label": "sample cars",
+                  "count": 1,
+                  "cars": [
+                    {
+                      "plate": "YB-0001",
+                      "vehicle_class": "FAMILY_SUV",
+                      "look_code": "suv-grey-like_new",
+                      "paint_color": "grey",
+                      "condition": "like_new"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited (30 requests per minute per IP by default).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Too many requests",
+                  "status": 429,
+                  "detail": "Try again later"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait.",
+                "schema": {
+                  "type": "integer"
+                },
+                "example": 30
+              }
+            }
+          },
+          "502": {
+            "description": "Upstream service unavailable (generic, no details).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Upstream unavailable",
+                  "status": 502
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Upstream timeout.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Upstream timeout",
+                  "status": 504
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/vehicles/availability": {
       "get": {
         "operationId": "getAvailability",
@@ -121,7 +215,10 @@
                       "plate": "ABC 1234",
                       "vehicle_class": "ECONOMY_SEDAN",
                       "branch": "QC",
-                      "daily_rate": 1500.0
+                      "daily_rate": 1500.0,
+                      "look_code": "sedan-white-like_new",
+                      "paint_color": "white",
+                      "condition": "like_new"
                     }
                   ]
                 }
@@ -8962,6 +9059,100 @@
         "description": "Problem body, content type application/problem+json. Some routes add extra members.",
         "additionalProperties": true
       },
+      "Showcase": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "enum": [
+              "sample cars"
+            ]
+          },
+          "count": {
+            "type": "integer"
+          },
+          "cars": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ShowcaseCar"
+            }
+          }
+        },
+        "required": [
+          "label",
+          "count",
+          "cars"
+        ]
+      },
+      "ShowcaseCar": {
+        "type": "object",
+        "description": "One sample car. Display only.",
+        "properties": {
+          "plate": {
+            "type": "string"
+          },
+          "vehicle_class": {
+            "type": "string",
+            "enum": [
+              "ECONOMY_SEDAN",
+              "FAMILY_SUV",
+              "PREMIUM_VAN"
+            ]
+          },
+          "look_code": {
+            "type": "string",
+            "enum": [
+              "sedan-black-like_new",
+              "sedan-blue-rough",
+              "sedan-red-some_wear",
+              "sedan-silver-like_new",
+              "sedan-silver-some_wear",
+              "sedan-white-like_new",
+              "sedan-white-some_wear",
+              "suv-black-some_wear",
+              "suv-blue-like_new",
+              "suv-grey-like_new",
+              "suv-red-some_wear",
+              "suv-silver-some_wear",
+              "suv-white-like_new",
+              "suv-white-rough",
+              "van-black-like_new",
+              "van-blue-some_wear",
+              "van-grey-some_wear",
+              "van-silver-like_new",
+              "van-white-like_new",
+              "van-white-rough",
+              "van-white-some_wear"
+            ]
+          },
+          "paint_color": {
+            "type": "string",
+            "enum": [
+              "white",
+              "silver",
+              "black",
+              "grey",
+              "red",
+              "blue"
+            ]
+          },
+          "condition": {
+            "type": "string",
+            "enum": [
+              "like_new",
+              "some_wear",
+              "rough"
+            ]
+          }
+        },
+        "required": [
+          "plate",
+          "vehicle_class",
+          "look_code",
+          "paint_color",
+          "condition"
+        ]
+      },
       "Availability": {
         "type": "object",
         "properties": {
@@ -9018,14 +9209,77 @@
           "daily_rate": {
             "type": "number",
             "description": "Rate at the vehicle's branch"
-          }
+          },
+            "look_code": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "enum": [
+                "sedan-black-like_new",
+                "sedan-blue-rough",
+                "sedan-red-some_wear",
+                "sedan-silver-like_new",
+                "sedan-silver-some_wear",
+                "sedan-white-like_new",
+                "sedan-white-some_wear",
+                "suv-black-some_wear",
+                "suv-blue-like_new",
+                "suv-grey-like_new",
+                "suv-red-some_wear",
+                "suv-silver-some_wear",
+                "suv-white-like_new",
+                "suv-white-rough",
+                "van-black-like_new",
+                "van-blue-some_wear",
+                "van-grey-some_wear",
+                "van-silver-like_new",
+                "van-white-like_new",
+                "van-white-rough",
+                "van-white-some_wear",
+                null
+              ],
+              "description": "3D look; null when the car has no 3D model. Display only, never used for prices."
+            },
+            "paint_color": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "enum": [
+                "white",
+                "silver",
+                "black",
+                "grey",
+                "red",
+                "blue",
+                null
+              ],
+              "description": "Paint of the 3D look; null when none."
+            },
+            "condition": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "enum": [
+                "like_new",
+                "some_wear",
+                "rough",
+                null
+              ],
+              "description": "Condition of the 3D look; null when none. Never affects the price."
+            }
         },
         "required": [
           "id",
           "plate",
           "vehicle_class",
           "branch",
-          "daily_rate"
+          "daily_rate",
+          "look_code",
+          "paint_color",
+          "condition"
         ]
       },
       "ReservationIn": {
