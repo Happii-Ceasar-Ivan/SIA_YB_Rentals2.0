@@ -48,8 +48,6 @@ from shared.consume import consume_with_dlq
 from shared.events import EventBus
 from shared.logging import TraceLogMiddleware, outgoing_headers, setup_logging, trace_headers
 from shared.outbox import OutboxRelay, enqueue
-from shared.purge import PurgeLoop
-from billing.purge import run_purge
 from shared.webhooks import fresh, internal_api_key, valid_signature
 
 setup_logging("billing")
@@ -337,10 +335,7 @@ async def lifespan(app: FastAPI):
     await consume_with_dlq(bus, "billing.booking.q", ["booking.cancelled", "booking.expired"], on_booking_closed)
     await consume_with_dlq(bus, "billing.customer.q", [privacy.QUEUE_BINDING], on_customer_deleted)
     worker = asyncio.create_task(_refund_worker())
-    purge_loop = PurgeLoop(lambda: run_purge(state["pool"]))   # B7X-3: dry-run unless RETENTION_PURGE_DRY_RUN=false
-    purge_loop.start()
     yield
-    await purge_loop.stop()
     worker.cancel()
     await state["relay"].stop()
     await state["fleet"].aclose()
