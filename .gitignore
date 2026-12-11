@@ -20,3 +20,6 @@ __pycache__/
 Thumbs.db
 *.log
 .vscode/
+
+# 3D source files stay local (only the .glb exports are tracked)
+/website/3d/**/*.blend*

@@ -1,0 +1,1200 @@
+{
+  "cars": {
+    "YB-0001": {
+      "branch": "QC",
+      "look_code": "suv-grey-like_new",
+      "odometer_km": 517,
+      "vehicle_class": "FAMILY_SUV"
+    },
+    "YB-0002": {
+      "branch": "QC",
+      "look_code": "van-silver-like_new",
+      "odometer_km": 1034,
+      "vehicle_class": "PREMIUM_VAN"
+    },
+    "YB-0003": {
+      "branch": "QC",
+      "look_code": "sedan-silver-some_wear",
+      "odometer_km": 1551,
+      "vehicle_class": "ECONOMY_SEDAN"
+    },
+    "YB-0004": {
+      "branch": "QC",
+      "look_code": "suv-white-like_new",
+      "odometer_km": 2068,
+      "vehicle_class": "FAMILY_SUV"
+    },
+    "YB-0005": {
+      "branch": "QC",
+      "look_code": "van-white-like_new",
+      "odometer_km": 2585,
+      "vehicle_class": "PREMIUM_VAN"
+    },
+    "YB-0006": {
+      "branch": "QC",
+      "look_code": "sedan-white-some_wear",
+      "odometer_km": 3102,
+      "vehicle_class": "ECONOMY_SEDAN"
+    },
+    "YB-0007": {
+      "branch": "QC",
+      "look_code": "suv-silver-some_wear",
+      "odometer_km": 3619,
+      "vehicle_class": "FAMILY_SUV"
+    },
+    "YB-0008": {
+      "branch": "QC",
+      "look_code": "van-white-rough",
+      "odometer_km": 4136,
+      "vehicle_class": "PREMIUM_VAN"
+    },
+    "YB-0009": {
+      "branch": "QC",
+      "look_code": "sedan-silver-some_wear",
+      "odometer_km": 4653,
+      "vehicle_class": "ECONOMY_SEDAN"
+    },
+    "YB-0010": {
+      "branch": "QC",
+      "look_code": "suv-grey-like_new",
+      "odometer_km": 5170,
+      "vehicle_class": "FAMILY_SUV"
+    },
+    "YB-0011": {
+      "branch": "QC",
+      "look_code": "van-silver-like_new",
+      "odometer_km": 5687,
+      "vehicle_class": "PREMIUM_VAN"
+    },
+    "YB-0012": {
+      "branch": "QC",
+      "look_code": "sedan-silver-some_wear",
+      "odometer_km": 6204,
+      "vehicle_class": "ECONOMY_SEDAN"
+    },
+    "YB-0013": {
+      "branch": "QC",
+      "look_code": "suv-white-like_new",
+      "odometer_km": 6721,
+      "vehicle_class": "FAMILY_SUV"
+    },
+    "YB-0014": {
+      "branch": "QC",
+      "look_code": "van-white-some_wear",
+      "odometer_km": 7238,
+      "vehicle_class": "PREMIUM_VAN"
+    },
+    "YB-0015": {
+      "branch": "QC",
+      "look_code": "sedan-white-like_new",
+      "odometer_km": 7755,
+      "vehicle_class": "ECONOMY_SEDAN"
+    },
+    "YB-0016": {
+      "branch": "QC",
+      "look_code": "suv-white-rough",
+      "odometer_km": 8272,
+      "vehicle_class": "FAMILY_SUV"
+    },
+    "YB-0017": {
+      "branch": "QC",
+      "look_code": "van-white-like_new",
+      "odometer_km": 8789,
+      "vehicle_class": "PREMIUM_VAN"
+    },
+    "YB-0018": {
+      "branch": "QC",
+      "look_code": "sedan-black-like_new",
+      "odometer_km": 9306,
+      "vehicle_class": "ECONOMY_SEDAN"
+    },
+    "YB-0019": {
+      "branch": "QC",
+      "look_code": "suv-white-like_new",
+      "odometer_km": 9823,
+      "vehicle_class": "FAMILY_SUV"
+    },
+    "YB-0020": {
+      "branch": "QC",
+      "look_code": "van-grey-some_wear",
+      "odometer_km": 10340,
+      "vehicle_class": "PREMIUM_VAN"
+    },
+    "YB-0021": {
+      "branch": "MKT",
+      "look_code": "sedan-white-some_wear",
+      "odometer_km": 10857,
+      "vehicle_class": "ECONOMY_SEDAN"
+    },
+    "YB-0022": {
+      "branch": "MKT",
+      "look_code": "suv-silver-some_wear",
+      "odometer_km": 11374,
+      "vehicle_class": "FAMILY_SUV"
+    },
+    "YB-0023": {
+      "branch": "MKT",
+      "look_code": "van-white-rough",
+      "odometer_km": 11891,
+      "vehicle_class": "PREMIUM_VAN"
+    },
+    "YB-0024": {
+      "branch": "MKT",
+      "look_code": "sedan-white-like_new",
+      "odometer_km": 12408,
+      "vehicle_class": "ECONOMY_SEDAN"
+    },
+    "YB-0025": {
+      "branch": "MKT",
+      "look_code": "suv-white-like_new",
+      "odometer_km": 12925,
+      "vehicle_class": "FAMILY_SUV"
+    },
+    "YB-0026": {
+      "branch": "MKT",
+      "look_code": "van-black-like_new",
+      "odometer_km": 13442,
+      "vehicle_class": "PREMIUM_VAN"
+    },
+    "YB-0027": {
+      "branch": "MKT",
+      "look_code": "sedan-silver-like_new",
+      "odometer_km": 13959,
+      "vehicle_class": "ECONOMY_SEDAN"
+    },
+    "YB-0028": {
+      "branch": "MKT",
+      "look_code": "suv-white-like_new",
+      "odometer_km": 14476,
+      "vehicle_class": "FAMILY_SUV"
+    },
+    "YB-0029": {
+      "branch": "MKT",
+      "look_code": "van-blue-some_wear",
+      "odometer_km": 14993,
+      "vehicle_class": "PREMIUM_VAN"
+    },
+    "YB-0030": {
+      "branch": "MKT",
+      "look_code": "sedan-red-some_wear",
+      "odometer_km": 15510,
+      "vehicle_class": "ECONOMY_SEDAN"
+    },
+    "YB-0031": {
+      "branch": "MKT",
+      "look_code": "suv-white-like_new",
+      "odometer_km": 16027,
+      "vehicle_class": "FAMILY_SUV"
+    },
+    "YB-0032": {
+      "branch": "MKT",
+      "look_code": "van-white-some_wear",
+      "odometer_km": 16544,
+      "vehicle_class": "PREMIUM_VAN"
+    },
+    "YB-0033": {
+      "branch": "MKT",
+      "look_code": "sedan-white-like_new",
+      "odometer_km": 17061,
+      "vehicle_class": "ECONOMY_SEDAN"
+    },
+    "YB-0034": {
+      "branch": "MKT",
+      "look_code": "suv-silver-some_wear",
+      "odometer_km": 17578,
+      "vehicle_class": "FAMILY_SUV"
+    },
+    "YB-0035": {
+      "branch": "MKT",
+      "look_code": "van-silver-like_new",
+      "odometer_km": 18095,
+      "vehicle_class": "PREMIUM_VAN"
+    },
+    "YB-0036": {
+      "branch": "MKT",
+      "look_code": "sedan-white-like_new",
+      "odometer_km": 18612,
+      "vehicle_class": "ECONOMY_SEDAN"
+    },
+    "YB-0037": {
+      "branch": "MKT",
+      "look_code": "suv-black-some_wear",
+      "odometer_km": 19129,
+      "vehicle_class": "FAMILY_SUV"
+    },
+    "YB-0038": {
+      "branch": "MKT",
+      "look_code": "van-white-like_new",
+      "odometer_km": 19646,
+      "vehicle_class": "PREMIUM_VAN"
+    },
+    "YB-0039": {
+      "branch": "MKT",
+      "look_code": "sedan-white-like_new",
+      "odometer_km": 20163,
+      "vehicle_class": "ECONOMY_SEDAN"
+    },
+    "YB-0040": {
+      "branch": "MKT",
+      "look_code": "suv-blue-like_new",
+      "odometer_km": 20680,
+      "vehicle_class": "FAMILY_SUV"
+    },
+    "YB-0041": {
+      "branch": "NAIA",
+      "look_code": "van-white-some_wear",
+      "odometer_km": 21197,
+      "vehicle_class": "PREMIUM_VAN"
+    },
+    "YB-0042": {
+      "branch": "NAIA",
+      "look_code": "sedan-silver-like_new",
+      "odometer_km": 21714,
+      "vehicle_class": "ECONOMY_SEDAN"
+    },
+    "YB-0043": {
+      "branch": "NAIA",
+      "look_code": "suv-grey-like_new",
+      "odometer_km": 22231,
+      "vehicle_class": "FAMILY_SUV"
+    },
+    "YB-0044": {
+      "branch": "NAIA",
+      "look_code": "van-white-some_wear",
+      "odometer_km": 22748,
+      "vehicle_class": "PREMIUM_VAN"
+    },
+    "YB-0045": {
+      "branch": "NAIA",
+      "look_code": "sedan-white-some_wear",
+      "odometer_km": 23265,
+      "vehicle_class": "ECONOMY_SEDAN"
+    },
+    "YB-0046": {
+      "branch": "NAIA",
+      "look_code": "suv-white-like_new",
+      "odometer_km": 23782,
+      "vehicle_class": "FAMILY_SUV"
+    },
+    "YB-0047": {
+      "branch": "NAIA",
+      "look_code": "van-grey-some_wear",
+      "odometer_km": 24299,
+      "vehicle_class": "PREMIUM_VAN"
+    },
+    "YB-0048": {
+      "branch": "NAIA",
+      "look_code": "sedan-blue-rough",
+      "odometer_km": 24816,
+      "vehicle_class": "ECONOMY_SEDAN"
+    },
+    "YB-0049": {
+      "branch": "NAIA",
+      "look_code": "suv-red-some_wear",
+      "odometer_km": 25333,
+      "vehicle_class": "FAMILY_SUV"
+    },
+    "YB-0050": {
+      "branch": "NAIA",
+      "look_code": "van-silver-like_new",
+      "odometer_km": 25850,
+      "vehicle_class": "PREMIUM_VAN"
+    },
+    "YB-0051": {
+      "branch": "NAIA",
+      "look_code": "sedan-white-some_wear",
+      "odometer_km": 26367,
+      "vehicle_class": "ECONOMY_SEDAN"
+    },
+    "YB-0052": {
+      "branch": "NAIA",
+      "look_code": "suv-silver-some_wear",
+      "odometer_km": 26884,
+      "vehicle_class": "FAMILY_SUV"
+    },
+    "YB-0053": {
+      "branch": "NAIA",
+      "look_code": "van-grey-some_wear",
+      "odometer_km": 27401,
+      "vehicle_class": "PREMIUM_VAN"
+    },
+    "YB-0054": {
+      "branch": "NAIA",
+      "look_code": "sedan-silver-some_wear",
+      "odometer_km": 27918,
+      "vehicle_class": "ECONOMY_SEDAN"
+    },
+    "YB-0055": {
+      "branch": "NAIA",
+      "look_code": "suv-white-like_new",
+      "odometer_km": 28435,
+      "vehicle_class": "FAMILY_SUV"
+    },
+    "YB-0056": {
+      "branch": "NAIA",
+      "look_code": "van-white-like_new",
+      "odometer_km": 28952,
+      "vehicle_class": "PREMIUM_VAN"
+    },
+    "YB-0057": {
+      "branch": "NAIA",
+      "look_code": "sedan-white-some_wear",
+      "odometer_km": 29469,
+      "vehicle_class": "ECONOMY_SEDAN"
+    },
+    "YB-0058": {
+      "branch": "NAIA",
+      "look_code": "suv-grey-like_new",
+      "odometer_km": 29986,
+      "vehicle_class": "FAMILY_SUV"
+    },
+    "YB-0059": {
+      "branch": "NAIA",
+      "look_code": "van-white-rough",
+      "odometer_km": 30503,
+      "vehicle_class": "PREMIUM_VAN"
+    },
+    "YB-0060": {
+      "branch": "NAIA",
+      "look_code": "sedan-silver-like_new",
+      "odometer_km": 31020,
+      "vehicle_class": "ECONOMY_SEDAN"
+    },
+    "YB-0061": {
+      "branch": "QC",
+      "look_code": "suv-white-like_new",
+      "odometer_km": 31537,
+      "vehicle_class": "FAMILY_SUV"
+    },
+    "YB-0062": {
+      "branch": "QC",
+      "look_code": "van-white-rough",
+      "odometer_km": 54,
+      "vehicle_class": "PREMIUM_VAN"
+    },
+    "YB-0063": {
+      "branch": "QC",
+      "look_code": "sedan-silver-like_new",
+      "odometer_km": 571,
+      "vehicle_class": "ECONOMY_SEDAN"
+    },
+    "YB-0064": {
+      "branch": "QC",
+      "look_code": "suv-grey-like_new",
+      "odometer_km": 1088,
+      "vehicle_class": "FAMILY_SUV"
+    },
+    "YB-0065": {
+      "branch": "QC",
+      "look_code": "van-white-like_new",
+      "odometer_km": 1605,
+      "vehicle_class": "PREMIUM_VAN"
+    },
+    "YB-0066": {
+      "branch": "QC",
+      "look_code": "sedan-silver-like_new",
+      "odometer_km": 2122,
+      "vehicle_class": "ECONOMY_SEDAN"
+    },
+    "YB-0067": {
+      "branch": "QC",
+      "look_code": "suv-silver-some_wear",
+      "odometer_km": 2639,
+      "vehicle_class": "FAMILY_SUV"
+    },
+    "YB-0068": {
+      "branch": "QC",
+      "look_code": "van-grey-some_wear",
+      "odometer_km": 3156,
+      "vehicle_class": "PREMIUM_VAN"
+    },
+    "YB-0069": {
+      "branch": "QC",
+      "look_code": "sedan-white-like_new",
+      "odometer_km": 3673,
+      "vehicle_class": "ECONOMY_SEDAN"
+    },
+    "YB-0070": {
+      "branch": "QC",
+      "look_code": "suv-grey-like_new",
+      "odometer_km": 4190,
+      "vehicle_class": "FAMILY_SUV"
+    },
+    "YB-0071": {
+      "branch": "MKT",
+      "look_code": "van-white-like_new",
+      "odometer_km": 4707,
+      "vehicle_class": "PREMIUM_VAN"
+    },
+    "YB-0072": {
+      "branch": "MKT",
+      "look_code": "sedan-silver-some_wear",
+      "odometer_km": 5224,
+      "vehicle_class": "ECONOMY_SEDAN"
+    },
+    "YB-0073": {
+      "branch": "MKT",
+      "look_code": "suv-white-like_new",
+      "odometer_km": 5741,
+      "vehicle_class": "FAMILY_SUV"
+    },
+    "YB-0074": {
+      "branch": "MKT",
+      "look_code": "van-white-like_new",
+      "odometer_km": 6258,
+      "vehicle_class": "PREMIUM_VAN"
+    },
+    "YB-0075": {
+      "branch": "MKT",
+      "look_code": "sedan-white-some_wear",
+      "odometer_km": 6775,
+      "vehicle_class": "ECONOMY_SEDAN"
+    },
+    "YB-0076": {
+      "branch": "MKT",
+      "look_code": "suv-black-some_wear",
+      "odometer_km": 7292,
+      "vehicle_class": "FAMILY_SUV"
+    },
+    "YB-0077": {
+      "branch": "MKT",
+      "look_code": "van-white-like_new",
+      "odometer_km": 7809,
+      "vehicle_class": "PREMIUM_VAN"
+    },
+    "YB-0078": {
+      "branch": "MKT",
+      "look_code": "sedan-silver-like_new",
+      "odometer_km": 8326,
+      "vehicle_class": "ECONOMY_SEDAN"
+    },
+    "YB-0079": {
+      "branch": "MKT",
+      "look_code": "suv-white-like_new",
+      "odometer_km": 8843,
+      "vehicle_class": "FAMILY_SUV"
+    },
+    "YB-0080": {
+      "branch": "MKT",
+      "look_code": "van-white-like_new",
+      "odometer_km": 9360,
+      "vehicle_class": "PREMIUM_VAN"
+    },
+    "YB-0081": {
+      "branch": "NAIA",
+      "look_code": "sedan-silver-like_new",
+      "odometer_km": 9877,
+      "vehicle_class": "ECONOMY_SEDAN"
+    },
+    "YB-0082": {
+      "branch": "NAIA",
+      "look_code": "suv-red-some_wear",
+      "odometer_km": 10394,
+      "vehicle_class": "FAMILY_SUV"
+    },
+    "YB-0083": {
+      "branch": "NAIA",
+      "look_code": "van-white-some_wear",
+      "odometer_km": 10911,
+      "vehicle_class": "PREMIUM_VAN"
+    },
+    "YB-0084": {
+      "branch": "NAIA",
+      "look_code": "sedan-blue-rough",
+      "odometer_km": 11428,
+      "vehicle_class": "ECONOMY_SEDAN"
+    },
+    "YB-0085": {
+      "branch": "NAIA",
+      "look_code": "suv-white-like_new",
+      "odometer_km": 11945,
+      "vehicle_class": "FAMILY_SUV"
+    },
+    "YB-0086": {
+      "branch": "NAIA",
+      "look_code": "van-black-like_new",
+      "odometer_km": 12462,
+      "vehicle_class": "PREMIUM_VAN"
+    },
+    "YB-0087": {
+      "branch": "NAIA",
+      "look_code": "sedan-white-some_wear",
+      "odometer_km": 12979,
+      "vehicle_class": "ECONOMY_SEDAN"
+    },
+    "YB-0088": {
+      "branch": "NAIA",
+      "look_code": "suv-white-like_new",
+      "odometer_km": 13496,
+      "vehicle_class": "FAMILY_SUV"
+    },
+    "YB-0089": {
+      "branch": "NAIA",
+      "look_code": "van-grey-some_wear",
+      "odometer_km": 14013,
+      "vehicle_class": "PREMIUM_VAN"
+    },
+    "YB-0090": {
+      "branch": "NAIA",
+      "look_code": "sedan-red-some_wear",
+      "odometer_km": 14530,
+      "vehicle_class": "ECONOMY_SEDAN"
+    }
+  },
+  "cars_total": 90,
+  "class_rule": "index g % 3: 0 sedan, 1 suv, 2 van",
+  "looks": {
+    "sedan-black-like_new": {
+      "cars": 1,
+      "condition": "like_new",
+      "paint_color": "black",
+      "paint_rgb": [
+        0.012,
+        0.013,
+        0.015
+      ],
+      "slug": "sedan",
+      "vehicle_class": "ECONOMY_SEDAN",
+      "wear": {
+        "dent": false,
+        "faded": false,
+        "rust": false,
+        "scratch": false
+      },
+      "wear_colors": {
+        "faded_rgb": [
+          0.4344,
+          0.4349,
+          0.4358
+        ],
+        "scratch_rgb": [
+          0.2,
+          0.19,
+          0.18
+        ]
+      },
+      "weight": 3
+    },
+    "sedan-blue-rough": {
+      "cars": 2,
+      "condition": "rough",
+      "paint_color": "blue",
+      "paint_rgb": [
+        0.02,
+        0.07,
+        0.3
+      ],
+      "slug": "sedan",
+      "vehicle_class": "ECONOMY_SEDAN",
+      "wear": {
+        "dent": true,
+        "faded": true,
+        "rust": true,
+        "scratch": true
+      },
+      "wear_colors": {
+        "faded_rgb": [
+          0.438,
+          0.4605,
+          0.564
+        ],
+        "scratch_rgb": [
+          0.2,
+          0.19,
+          0.18
+        ]
+      },
+      "weight": 1
+    },
+    "sedan-red-some_wear": {
+      "cars": 2,
+      "condition": "some_wear",
+      "paint_color": "red",
+      "paint_rgb": [
+        0.36,
+        0.01,
+        0.018
+      ],
+      "slug": "sedan",
+      "vehicle_class": "ECONOMY_SEDAN",
+      "wear": {
+        "dent": false,
+        "faded": true,
+        "rust": true,
+        "scratch": true
+      },
+      "wear_colors": {
+        "faded_rgb": [
+          0.591,
+          0.4335,
+          0.4371
+        ],
+        "scratch_rgb": [
+          0.2,
+          0.19,
+          0.18
+        ]
+      },
+      "weight": 2
+    },
+    "sedan-silver-like_new": {
+      "cars": 7,
+      "condition": "like_new",
+      "paint_color": "silver",
+      "paint_rgb": [
+        0.45,
+        0.46,
+        0.48
+      ],
+      "slug": "sedan",
+      "vehicle_class": "ECONOMY_SEDAN",
+      "wear": {
+        "dent": false,
+        "faded": false,
+        "rust": false,
+        "scratch": false
+      },
+      "wear_colors": {
+        "faded_rgb": [
+          0.6315,
+          0.636,
+          0.645
+        ],
+        "scratch_rgb": [
+          0.2,
+          0.19,
+          0.18
+        ]
+      },
+      "weight": 4
+    },
+    "sedan-silver-some_wear": {
+      "cars": 5,
+      "condition": "some_wear",
+      "paint_color": "silver",
+      "paint_rgb": [
+        0.45,
+        0.46,
+        0.48
+      ],
+      "slug": "sedan",
+      "vehicle_class": "ECONOMY_SEDAN",
+      "wear": {
+        "dent": true,
+        "faded": true,
+        "rust": false,
+        "scratch": true
+      },
+      "wear_colors": {
+        "faded_rgb": [
+          0.6315,
+          0.636,
+          0.645
+        ],
+        "scratch_rgb": [
+          0.2,
+          0.19,
+          0.18
+        ]
+      },
+      "weight": 2
+    },
+    "sedan-white-like_new": {
+      "cars": 6,
+      "condition": "like_new",
+      "paint_color": "white",
+      "paint_rgb": [
+        0.62,
+        0.62,
+        0.6
+      ],
+      "slug": "sedan",
+      "vehicle_class": "ECONOMY_SEDAN",
+      "wear": {
+        "dent": false,
+        "faded": false,
+        "rust": false,
+        "scratch": false
+      },
+      "wear_colors": {
+        "faded_rgb": [
+          0.708,
+          0.708,
+          0.699
+        ],
+        "scratch_rgb": [
+          0.2,
+          0.19,
+          0.18
+        ]
+      },
+      "weight": 5
+    },
+    "sedan-white-some_wear": {
+      "cars": 7,
+      "condition": "some_wear",
+      "paint_color": "white",
+      "paint_rgb": [
+        0.62,
+        0.62,
+        0.6
+      ],
+      "slug": "sedan",
+      "vehicle_class": "ECONOMY_SEDAN",
+      "wear": {
+        "dent": false,
+        "faded": true,
+        "rust": true,
+        "scratch": true
+      },
+      "wear_colors": {
+        "faded_rgb": [
+          0.708,
+          0.708,
+          0.699
+        ],
+        "scratch_rgb": [
+          0.2,
+          0.19,
+          0.18
+        ]
+      },
+      "weight": 3
+    },
+    "suv-black-some_wear": {
+      "cars": 2,
+      "condition": "some_wear",
+      "paint_color": "black",
+      "paint_rgb": [
+        0.012,
+        0.013,
+        0.015
+      ],
+      "slug": "suv",
+      "vehicle_class": "FAMILY_SUV",
+      "wear": {
+        "dent": false,
+        "faded": true,
+        "rust": true,
+        "scratch": true
+      },
+      "wear_colors": {
+        "faded_rgb": [
+          0.4344,
+          0.4349,
+          0.4358
+        ],
+        "scratch_rgb": [
+          0.2,
+          0.19,
+          0.18
+        ]
+      },
+      "weight": 3
+    },
+    "suv-blue-like_new": {
+      "cars": 1,
+      "condition": "like_new",
+      "paint_color": "blue",
+      "paint_rgb": [
+        0.02,
+        0.07,
+        0.3
+      ],
+      "slug": "suv",
+      "vehicle_class": "FAMILY_SUV",
+      "wear": {
+        "dent": false,
+        "faded": false,
+        "rust": false,
+        "scratch": false
+      },
+      "wear_colors": {
+        "faded_rgb": [
+          0.438,
+          0.4605,
+          0.564
+        ],
+        "scratch_rgb": [
+          0.2,
+          0.19,
+          0.18
+        ]
+      },
+      "weight": 2
+    },
+    "suv-grey-like_new": {
+      "cars": 6,
+      "condition": "like_new",
+      "paint_color": "grey",
+      "paint_rgb": [
+        0.18,
+        0.19,
+        0.2
+      ],
+      "slug": "suv",
+      "vehicle_class": "FAMILY_SUV",
+      "wear": {
+        "dent": false,
+        "faded": false,
+        "rust": false,
+        "scratch": false
+      },
+      "wear_colors": {
+        "faded_rgb": [
+          0.51,
+          0.5145,
+          0.519
+        ],
+        "scratch_rgb": [
+          0.62,
+          0.6,
+          0.58
+        ]
+      },
+      "weight": 3
+    },
+    "suv-red-some_wear": {
+      "cars": 2,
+      "condition": "some_wear",
+      "paint_color": "red",
+      "paint_rgb": [
+        0.36,
+        0.01,
+        0.018
+      ],
+      "slug": "suv",
+      "vehicle_class": "FAMILY_SUV",
+      "wear": {
+        "dent": true,
+        "faded": true,
+        "rust": false,
+        "scratch": true
+      },
+      "wear_colors": {
+        "faded_rgb": [
+          0.591,
+          0.4335,
+          0.4371
+        ],
+        "scratch_rgb": [
+          0.2,
+          0.19,
+          0.18
+        ]
+      },
+      "weight": 1
+    },
+    "suv-silver-some_wear": {
+      "cars": 5,
+      "condition": "some_wear",
+      "paint_color": "silver",
+      "paint_rgb": [
+        0.45,
+        0.46,
+        0.48
+      ],
+      "slug": "suv",
+      "vehicle_class": "FAMILY_SUV",
+      "wear": {
+        "dent": true,
+        "faded": true,
+        "rust": false,
+        "scratch": true
+      },
+      "wear_colors": {
+        "faded_rgb": [
+          0.6315,
+          0.636,
+          0.645
+        ],
+        "scratch_rgb": [
+          0.2,
+          0.19,
+          0.18
+        ]
+      },
+      "weight": 4
+    },
+    "suv-white-like_new": {
+      "cars": 13,
+      "condition": "like_new",
+      "paint_color": "white",
+      "paint_rgb": [
+        0.62,
+        0.62,
+        0.6
+      ],
+      "slug": "suv",
+      "vehicle_class": "FAMILY_SUV",
+      "wear": {
+        "dent": false,
+        "faded": false,
+        "rust": false,
+        "scratch": false
+      },
+      "wear_colors": {
+        "faded_rgb": [
+          0.708,
+          0.708,
+          0.699
+        ],
+        "scratch_rgb": [
+          0.2,
+          0.19,
+          0.18
+        ]
+      },
+      "weight": 5
+    },
+    "suv-white-rough": {
+      "cars": 1,
+      "condition": "rough",
+      "paint_color": "white",
+      "paint_rgb": [
+        0.62,
+        0.62,
+        0.6
+      ],
+      "slug": "suv",
+      "vehicle_class": "FAMILY_SUV",
+      "wear": {
+        "dent": true,
+        "faded": true,
+        "rust": true,
+        "scratch": true
+      },
+      "wear_colors": {
+        "faded_rgb": [
+          0.708,
+          0.708,
+          0.699
+        ],
+        "scratch_rgb": [
+          0.2,
+          0.19,
+          0.18
+        ]
+      },
+      "weight": 1
+    },
+    "van-black-like_new": {
+      "cars": 2,
+      "condition": "like_new",
+      "paint_color": "black",
+      "paint_rgb": [
+        0.012,
+        0.013,
+        0.015
+      ],
+      "slug": "van",
+      "vehicle_class": "PREMIUM_VAN",
+      "wear": {
+        "dent": false,
+        "faded": false,
+        "rust": false,
+        "scratch": false
+      },
+      "wear_colors": {
+        "faded_rgb": [
+          0.4344,
+          0.4349,
+          0.4358
+        ],
+        "scratch_rgb": [
+          0.2,
+          0.19,
+          0.18
+        ]
+      },
+      "weight": 1
+    },
+    "van-blue-some_wear": {
+      "cars": 1,
+      "condition": "some_wear",
+      "paint_color": "blue",
+      "paint_rgb": [
+        0.02,
+        0.07,
+        0.3
+      ],
+      "slug": "van",
+      "vehicle_class": "PREMIUM_VAN",
+      "wear": {
+        "dent": false,
+        "faded": true,
+        "rust": true,
+        "scratch": true
+      },
+      "wear_colors": {
+        "faded_rgb": [
+          0.438,
+          0.4605,
+          0.564
+        ],
+        "scratch_rgb": [
+          0.2,
+          0.19,
+          0.18
+        ]
+      },
+      "weight": 1
+    },
+    "van-grey-some_wear": {
+      "cars": 5,
+      "condition": "some_wear",
+      "paint_color": "grey",
+      "paint_rgb": [
+        0.18,
+        0.19,
+        0.2
+      ],
+      "slug": "van",
+      "vehicle_class": "PREMIUM_VAN",
+      "wear": {
+        "dent": true,
+        "faded": true,
+        "rust": false,
+        "scratch": true
+      },
+      "wear_colors": {
+        "faded_rgb": [
+          0.51,
+          0.5145,
+          0.519
+        ],
+        "scratch_rgb": [
+          0.62,
+          0.6,
+          0.58
+        ]
+      },
+      "weight": 2
+    },
+    "van-silver-like_new": {
+      "cars": 4,
+      "condition": "like_new",
+      "paint_color": "silver",
+      "paint_rgb": [
+        0.45,
+        0.46,
+        0.48
+      ],
+      "slug": "van",
+      "vehicle_class": "PREMIUM_VAN",
+      "wear": {
+        "dent": false,
+        "faded": false,
+        "rust": false,
+        "scratch": false
+      },
+      "wear_colors": {
+        "faded_rgb": [
+          0.6315,
+          0.636,
+          0.645
+        ],
+        "scratch_rgb": [
+          0.2,
+          0.19,
+          0.18
+        ]
+      },
+      "weight": 2
+    },
+    "van-white-like_new": {
+      "cars": 9,
+      "condition": "like_new",
+      "paint_color": "white",
+      "paint_rgb": [
+        0.62,
+        0.62,
+        0.6
+      ],
+      "slug": "van",
+      "vehicle_class": "PREMIUM_VAN",
+      "wear": {
+        "dent": false,
+        "faded": false,
+        "rust": false,
+        "scratch": false
+      },
+      "wear_colors": {
+        "faded_rgb": [
+          0.708,
+          0.708,
+          0.699
+        ],
+        "scratch_rgb": [
+          0.2,
+          0.19,
+          0.18
+        ]
+      },
+      "weight": 6
+    },
+    "van-white-rough": {
+      "cars": 4,
+      "condition": "rough",
+      "paint_color": "white",
+      "paint_rgb": [
+        0.62,
+        0.62,
+        0.6
+      ],
+      "slug": "van",
+      "vehicle_class": "PREMIUM_VAN",
+      "wear": {
+        "dent": true,
+        "faded": true,
+        "rust": true,
+        "scratch": true
+      },
+      "wear_colors": {
+        "faded_rgb": [
+          0.708,
+          0.708,
+          0.699
+        ],
+        "scratch_rgb": [
+          0.2,
+          0.19,
+          0.18
+        ]
+      },
+      "weight": 2
+    },
+    "van-white-some_wear": {
+      "cars": 5,
+      "condition": "some_wear",
+      "paint_color": "white",
+      "paint_rgb": [
+        0.62,
+        0.62,
+        0.6
+      ],
+      "slug": "van",
+      "vehicle_class": "PREMIUM_VAN",
+      "wear": {
+        "dent": false,
+        "faded": true,
+        "rust": true,
+        "scratch": true
+      },
+      "wear_colors": {
+        "faded_rgb": [
+          0.708,
+          0.708,
+          0.699
+        ],
+        "scratch_rgb": [
+          0.2,
+          0.19,
+          0.18
+        ]
+      },
+      "weight": 4
+    }
+  },
+  "seed": 12
+}

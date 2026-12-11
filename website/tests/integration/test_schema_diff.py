@@ -58,7 +58,7 @@ def test_fresh_and_upgraded_reach_same_schema():
         assert "applied" not in again and "migrate: done" in again
         # The upgraded DB kept the POC fleet and was not seeded twice.
         n = admin_psql("yb_upgraded", "SELECT count(*) FROM booking.vehicles")
-        assert "60" in n
+        assert "90" in n   # POC fleet 60 + 30 sample cars (booking/010), not seeded twice
     finally:
         for db in DBS:
             admin_psql(ENV["POSTGRES_DB"], f"DROP DATABASE IF EXISTS {db} WITH (FORCE)")

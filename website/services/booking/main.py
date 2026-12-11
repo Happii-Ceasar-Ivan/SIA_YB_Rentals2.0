@@ -400,7 +400,7 @@ async def availability(start: datetime, end: datetime, branch: str | None = None
     if start.tzinfo is None or end.tzinfo is None or end <= start:
         return problem(400, "Invalid range", "start/end need timezone and end > start")
     rows = await state["pool"].fetch(
-        """SELECT v.id, v.plate, v.vehicle_class, v.branch
+        """SELECT v.id, v.plate, v.vehicle_class, v.branch, v.look_code, v.paint_color, v.condition
            FROM booking.vehicles v
            WHERE ($3::text IS NULL OR v.branch = $3)
              AND ($4::text IS NULL OR v.vehicle_class = $4)
@@ -418,8 +418,23 @@ async def availability(start: datetime, end: datetime, branch: str | None = None
     rows = [r for r in rows if (r["branch"], r["vehicle_class"]) in daily]    # B7: no rate = not offered
     body = {"start": start.isoformat(), "end": end.isoformat(), "count": len(rows),
             "vehicles": [{"id": r["id"], "plate": r["plate"], "vehicle_class": r["vehicle_class"],
-                          "branch": r["branch"], "daily_rate": float(daily[(r["branch"], r["vehicle_class"])])}
+                          "branch": r["branch"], "daily_rate": float(daily[(r["branch"], r["vehicle_class"])]),
+                          "look_code": r["look_code"], "paint_color": r["paint_color"], "condition": r["condition"]}
                          for r in rows]}
+    return Response(json.dumps(body, separators=(",", ":")), media_type="application/json")
+
+
+@app.get("/v1/vehicles/showcase")
+async def showcase():
+    """3D sample cars: public, display only. Exactly five fields per car (no id, status, odometer, branch or stock)."""
+    rows = await state["pool"].fetch(
+        """SELECT plate, vehicle_class, look_code, paint_color, condition
+           FROM booking.vehicles
+           WHERE look_code IS NOT NULL AND status <> 'RETIRED'
+           ORDER BY id""")
+    body = {"label": "sample cars", "count": len(rows),
+            "cars": [{"plate": r["plate"], "vehicle_class": r["vehicle_class"], "look_code": r["look_code"],
+                      "paint_color": r["paint_color"], "condition": r["condition"]} for r in rows]}
     return Response(json.dumps(body, separators=(",", ":")), media_type="application/json")
 
 

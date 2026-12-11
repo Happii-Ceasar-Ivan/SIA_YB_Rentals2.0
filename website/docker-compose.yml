@@ -107,6 +107,7 @@ services:
       # B6: per-minute limits on public search, quotes and booking (Redis, fail closed).
       RL_AVAILABILITY_PER_MIN: ${RL_AVAILABILITY_PER_MIN:-60}
       RL_QUOTE_PER_MIN: ${RL_QUOTE_PER_MIN:-60}
+      RL_SHOWCASE_PER_MIN: ${RL_SHOWCASE_PER_MIN:-30}
       RL_BOOKING_USER_PER_MIN: ${RL_BOOKING_USER_PER_MIN:-10}
       RL_BOOKING_IP_PER_MIN: ${RL_BOOKING_IP_PER_MIN:-60}
       RL_DESK_LOOKUP_USER_PER_MIN: ${RL_DESK_LOOKUP_USER_PER_MIN:-30}

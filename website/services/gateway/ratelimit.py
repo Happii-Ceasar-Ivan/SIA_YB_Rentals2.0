@@ -19,6 +19,7 @@ def _limit(name: str, default: int) -> int:
 
 LIMITS = {
     "availability": _limit("RL_AVAILABILITY_PER_MIN", 60),      # per IP
+    "showcase": _limit("RL_SHOWCASE_PER_MIN", 30),              # per IP, 3D sample cars
     "quote": _limit("RL_QUOTE_PER_MIN", 60),                    # per IP
     "booking_user": _limit("RL_BOOKING_USER_PER_MIN", 10),      # per signed-in user
     "booking_ip": _limit("RL_BOOKING_IP_PER_MIN", 60),          # per IP
@@ -27,6 +28,7 @@ LIMITS = {
 # (method, upstream path template) -> [(limit name, who is counted)]
 RULES = {
     ("GET", "/v1/vehicles/availability"): [("availability", "ip")],
+    ("GET", "/v1/vehicles/showcase"): [("showcase", "ip")],
     ("POST", "/v1/quotes"): [("quote", "ip")],
     ("POST", "/v1/reservations"): [("booking_ip", "ip"), ("booking_user", "user")],
     ("GET", "/v1/branches/{id}/bookings"): [("desk_lookup_user", "user")],
