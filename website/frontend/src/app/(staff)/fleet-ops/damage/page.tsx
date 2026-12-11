@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { DamageGapScreen } from "@/components/fleet-ops/DamageGapScreen";
+import { DamageReportsScreen } from "@/components/fleet-ops/DamageReportsScreen";
 
 export const metadata: Metadata = {
   title: "Damage reports",
@@ -7,5 +7,5 @@ export const metadata: Metadata = {
 };
 
 export default function DamagePage() {
-  return <DamageGapScreen />;
+  return <DamageReportsScreen />;
 }

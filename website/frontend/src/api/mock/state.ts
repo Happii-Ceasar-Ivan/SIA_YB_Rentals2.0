@@ -9,6 +9,7 @@ import type {
   DlqQueue,
   ReservationStatus,
   Vehicle,
+  VehicleClass,
 } from "../types";
 import { makeUsers, makeVehicles, DAILY_RATE, type MockUser } from "./fixtures";
 
@@ -86,6 +87,15 @@ export interface AuditRec {
   detail: Record<string, unknown>;
 }
 
+/** One scheduled rate row (PUT /rates). Append-only; the base card (2026-12-01) is not stored. */
+export interface RateScheduleRec {
+  branch: BranchCode;
+  vehicle_class: VehicleClass;
+  effective_from: string;
+  daily_rate: number;
+  overdue_hourly_rate: number;
+}
+
 export interface StoredResponse {
   hash: string;
   status: number;
@@ -111,6 +121,16 @@ export interface MockState {
   csrf: string | null;
   /** Issued access tokens carry this generation; older ones answer 401 (forced expiry). */
   accessGen: number;
+  /**
+   * D-64 token version, per user and every role: a role or branch change, a disable and a
+   * password or two-step reset raise it, so that user's older access tokens answer 401.
+   * A token carries accessGen + this number.
+   */
+  tokenVersions: Record<string, number>;
+  /** Rate rows scheduled with PUT /rates (owner_admin). */
+  rateSchedule: RateScheduleRec[];
+  /** Per-user attempt counters for the mock's rate limits ("export:<id>", "delete:<id>"). */
+  limits: Record<string, number>;
   /** Email of the last password-reset request. */
   resetEmail: string | null;
   nextLineId: number;
@@ -280,6 +300,9 @@ function build(): MockState {
     refreshUserId: null,
     csrf: null,
     accessGen: 1,
+    tokenVersions: {},
+    rateSchedule: [],
+    limits: {},
     resetEmail: null,
     nextLineId: 100,
     confirmDelayMs: 0,
@@ -353,6 +376,9 @@ function loadStored(): MockState | null {
       dlq: v.dlq ?? seedDlq(), // older stored tabs have none
       audit: v.audit ?? seedAudit(),
       nextAuditId: v.nextAuditId ?? 100,
+      tokenVersions: v.tokenVersions ?? {},
+      rateSchedule: v.rateSchedule ?? [],
+      limits: v.limits ?? {},
       reservations: new Map(v.reservations),
       invoices: new Map(v.invoices),
       rentals: new Map(v.rentals),
@@ -592,6 +618,11 @@ export function setCsrfCookie(s: MockState, value: string | null): void {
 export function mockExpireAccessTokens(): void {
   state.accessGen++;
   saveMockState();
+}
+
+/** D-64: ends every access token this user holds (role change, disable, password or two-step reset). */
+export function endUserTokens(s: MockState, userId: string): void {
+  s.tokenVersions[userId] = (s.tokenVersions[userId] ?? 0) + 1;
 }
 
 /** Test hook: the refresh cookie is gone or revoked, so the next refresh answers 401. */

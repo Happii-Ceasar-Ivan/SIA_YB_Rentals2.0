@@ -65,6 +65,19 @@ describe("StaffShell", () => {
     );
   });
 
+  it("branch staff nav includes Find booking", () => {
+    h.pathname = "/desk";
+    render(
+      <StaffShell nextPath="/desk" branchOnly>
+        <h1>Today</h1>
+      </StaffShell>,
+    );
+    expect(screen.getByRole("link", { name: "Find booking" })).toHaveAttribute(
+      "href",
+      "/desk/find",
+    );
+  });
+
   it("returns a signed-out visitor to the requested desk path after login", () => {
     h.status = "anonymous";
     render(
@@ -247,6 +260,41 @@ describe("StaffShell roles and navigation", () => {
     expect(screen.getByRole("link", { name: "Rates" })).toHaveAttribute(
       "href",
       "/admin/rates",
+    );
+  });
+
+  it("owner nav shows Rates; only Rates is current on /exec/rates", () => {
+    h.role = "owner_admin";
+    h.pathname = "/exec/rates";
+    const first = render(
+      <StaffShell nextPath="/exec" roles={["owner_admin"]}>
+        <h1>Rates</h1>
+      </StaffShell>,
+    );
+    expect(screen.getByRole("link", { name: "Rates" })).toHaveAttribute(
+      "href",
+      "/exec/rates",
+    );
+    expect(screen.getByRole("link", { name: "Rates" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    expect(screen.getByRole("link", { name: "Dashboard" })).not.toHaveAttribute(
+      "aria-current",
+    );
+    first.unmount();
+    h.pathname = "/exec";
+    render(
+      <StaffShell nextPath="/exec" roles={["owner_admin"]}>
+        <h1>Dashboard</h1>
+      </StaffShell>,
+    );
+    expect(screen.getByRole("link", { name: "Dashboard" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    expect(screen.getByRole("link", { name: "Rates" })).not.toHaveAttribute(
+      "aria-current",
     );
   });
 

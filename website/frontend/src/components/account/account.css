@@ -232,6 +232,14 @@
   text-transform: uppercase;
 }
 
+button.ac-row-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
 .ac-status {
   margin: 0;
   padding: var(--s-3) var(--s-4);
@@ -319,6 +327,7 @@
   display: grid;
   gap: var(--s-3);
   margin-top: var(--s-6);
+  min-height: 100svh;
 }
 
 .ac-loading p {
@@ -398,4 +407,51 @@
     justify-items: start;
     text-align: left;
   }
+}
+
+/* Privacy actions: export and account deletion. */
+.ac-privacy {
+  display: grid;
+  justify-items: start;
+  gap: var(--s-3);
+  padding: var(--s-4);
+  border: 1px solid var(--control-edge);
+  background: var(--pylon-face);
+}
+.ac-danger {
+  border-color: var(--signal-red);
+}
+.ac-danger-form {
+  display: grid;
+  justify-items: start;
+  gap: var(--s-3);
+  width: min(100%, 24rem);
+}
+.ac-danger-form .yu-field {
+  width: 100%;
+}
+.ac-plain-list {
+  margin: 0;
+  padding-left: var(--s-5);
+  color: var(--ink);
+  font-size: var(--type-body-app-size);
+}
+.ac-destructive {
+  min-height: var(--target-min);
+  padding-inline: var(--s-4);
+  border: 1px solid var(--signal-red);
+  background: var(--signal-red);
+  color: #fff;
+  font: 600 var(--type-sign-label-size) / 1.2 var(--font-sign);
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.ac-destructive:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+.ac-destructive:focus-visible,
+.ac-privacy a:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 2px;
 }

@@ -1,4 +1,4 @@
-import { z } from "zod";
+﻿import { z } from "zod";
 import {
   AUDIT_SERVICES,
   BRANCH_CODES,
@@ -73,6 +73,18 @@ export const RateCardSchema = z.object({
       daily_rate: money,
       overdue_hourly_rate: money,
       overdue_ladder: z.array(z.object({ hours: z.number(), total: money })),
+      // B7: one entry per branch, in branch order. The spec requires it; kept optional
+      // here until mock/fixtures.ts (makeRateCard) sends it too (see api-assumptions).
+      rates: z
+        .array(
+          z.object({
+            branch: branchCode,
+            daily_rate: money,
+            overdue_hourly_rate: money,
+            effective_from: z.string(),
+          }),
+        )
+        .optional(),
     }),
   ),
   // BR8 matrix (D-23): symmetric, one entry per pair, same branch not listed (fee 0).
@@ -672,3 +684,188 @@ export type FleetStatus = z.infer<typeof FleetStatusSchema>;
 
 // GET /reports/export.csv answers text/csv: the client hands back the text as is.
 export const CsvSchema = z.string();
+
+// ---- B7: desk booking search, damage reports, rate scheduling, privacy (RA 10173) ----
+
+// GET /branches/{id}/bookings. No customer id, email, mobile, licence or address.
+export const DeskBookingSchema = z.object({
+  id: z.string(),
+  reference: z.string(), // first 8 characters of id
+  plate: z.string(),
+  vehicle_class: vehicleClass,
+  pickup_branch: branchCode,
+  return_branch: branchCode,
+  start_at: iso,
+  end_at: iso,
+  status: z.enum(RESERVATION_STATUSES),
+  amount: money,
+  customer_name: z.string().nullable(),
+});
+export type DeskBooking = z.infer<typeof DeskBookingSchema>;
+export const DeskBookingPageSchema = z.object({
+  items: z.array(DeskBookingSchema),
+  total: z.number().int(),
+  limit: z.number().int(),
+  offset: z.number().int(),
+});
+export type DeskBookingPage = z.infer<typeof DeskBookingPageSchema>;
+
+// GET /damage-reports (fleet_admin only). `notes` is free text, never shown to other roles.
+export const DamageReportSchema = z.object({
+  id: z.string(),
+  rental_id: z.string(),
+  vehicle_id: z.number().int(),
+  plate: z.string(),
+  vehicle_class: z.string(),
+  severity: z.enum(["MINOR", "MODERATE", "SEVERE"]),
+  notes: z.string(),
+  return_branch: branchCode,
+  photo_count: z.number().int(),
+  created_at: iso,
+});
+export type DamageReport = z.infer<typeof DamageReportSchema>;
+export const DamageReportPageSchema = z.object({
+  items: z.array(DamageReportSchema),
+  total: z.number().int(),
+  limit: z.number().int(),
+  offset: z.number().int(),
+});
+export type DamageReportPage = z.infer<typeof DamageReportPageSchema>;
+
+// PUT /rates. The spec's 200 schema has no `required` lists, so every field is optional (A-44).
+const scheduledRate = z.object({
+  branch: z.string().optional(),
+  vehicle_class: z.string().optional(),
+  daily_rate: money.optional(),
+  overdue_hourly_rate: money.optional(),
+  previous: z
+    .object({
+      effective_from: z.string().optional(),
+      daily_rate: money.optional(),
+      overdue_hourly_rate: money.optional(),
+    })
+    .nullable()
+    .optional(),
+});
+export const RatesScheduledSchema = z.object({
+  effective_from: z.string().optional(),
+  currency: z.string().optional(),
+  scheduled: z.array(scheduledRate).optional(),
+  unchanged: z.array(scheduledRate).optional(),
+});
+export type RatesScheduled = z.infer<typeof RatesScheduledSchema>;
+
+// POST /me/data-export: one JSON file with the customer's own data.
+export const DataExportSchema = z.looseObject({
+  format_version: z.literal(1),
+  generated_at: iso,
+  account: z.object({
+    id: z.string(),
+    email: z.string(),
+    role: z.string(),
+    created_at: iso,
+    last_login_at: iso.nullable(),
+    mfa_enabled: z.boolean(),
+  }),
+  profile: z.object({
+    full_name: z.string().nullable(),
+    mobile: z.string().nullable(),
+    address: z.string().nullable(),
+  }),
+  licences: z.array(
+    z.object({
+      id: z.string(),
+      number_last4: z.string(),
+      expiry: z.string(),
+      status: z.enum(LICENCE_STATUSES),
+      reason: z.string().nullable(),
+      created_at: iso,
+      verified_at: iso.nullable(),
+      image_on_file: z.boolean(),
+    }),
+  ),
+  consents: z.array(
+    z.object({
+      purpose: z.string(),
+      notice_version: z.string(),
+      granted: z.boolean(),
+      recorded_at: iso,
+    }),
+  ),
+  reservations: z.array(
+    z.object({
+      id: z.string(),
+      reference: z.string(),
+      vehicle_class: z.string(),
+      pickup_branch: z.string(),
+      return_branch: z.string(),
+      start_at: iso,
+      end_at: iso,
+      status: z.string(),
+      amount: money,
+      created_at: iso,
+    }),
+  ),
+  rentals: z.array(
+    z.object({
+      id: z.string(),
+      reservation_id: z.string(),
+      status: z.string(),
+      released_at: iso.nullable(),
+      returned_at: iso.nullable(),
+      return_branch: z.string().nullable(),
+      hours_late: z.number().int().nullable(),
+      damage: z.object({ severity: z.string(), notes: z.string() }).nullable(),
+    }),
+  ),
+  invoices: z.array(
+    z.object({
+      id: z.string(),
+      reservation_id: z.string(),
+      kind: z.enum(["RESERVATION", "RETURN"]),
+      amount: money,
+      status: z.string(),
+      created_at: iso,
+      paid_at: iso.nullable(),
+      lines: z.array(z.object({ code: z.string(), amount: money.nullable() })),
+      payments: z.array(z.object({ amount: money, received_at: iso })),
+      refunds: z.array(
+        z.object({
+          amount: money,
+          status: z.string(),
+          requested_at: iso,
+          completed_at: iso.nullable(),
+        }),
+      ),
+    }),
+  ),
+  emails: z.array(
+    z.object({
+      template: z.string(),
+      status: z.string(),
+      created_at: iso,
+      sent_at: iso.nullable(),
+    }),
+  ),
+  truncated: z.object({
+    licences: z.boolean(),
+    consents: z.boolean(),
+    reservations: z.boolean(),
+    rentals: z.boolean(),
+    invoices: z.boolean(),
+    emails: z.boolean(),
+  }),
+});
+export type DataExport = z.infer<typeof DataExportSchema>;
+
+// POST /me/deletion-request. 202: the account is already deleted (no grace period).
+export const DeletionResultSchema = z.object({
+  status: z.literal("ACCEPTED"),
+  requested_at: iso,
+  deleted: z.array(z.string()),
+  anonymised: z.array(z.string()),
+  kept: z.array(
+    z.object({ item: z.string(), reason: z.string(), until: z.string() }),
+  ),
+});
+export type DeletionResult = z.infer<typeof DeletionResultSchema>;

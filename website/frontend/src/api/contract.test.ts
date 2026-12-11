@@ -314,6 +314,7 @@ beforeAll(async () => {
         fuel: "HALF",
         return_branch: "MKT",
         photos: photos(SEED.rentalOverdue),
+        damage: { severity: "MODERATE", notes: "Dent on the rear left door" },
       },
       "ret-key",
     );
@@ -359,6 +360,41 @@ beforeAll(async () => {
   );
   await step("resetStaffPassword", () => api.resetStaffPassword(staffId));
   await step("resetStaffTotp", () => api.resetStaffTotp(staffId));
+  // B7: desk booking search, damage reports, rate scheduling, privacy.
+  as("u-fleet-1");
+  await step("listDamageReports", () => api.listDamageReports());
+  as("u-staff-1");
+  await step("searchBranchBookings", () =>
+    api.searchBranchBookings("MKT", { q: "YB-0002" }),
+  );
+  as("u-owner-1");
+  await step("putRates", () =>
+    api.putRates({
+      effective_from: "2026-12-20",
+      rates: [
+        {
+          branch: "QC",
+          vehicle_class: "ECONOMY_SEDAN",
+          daily_rate: 1600,
+          overdue_hourly_rate: 150,
+        },
+      ],
+    }),
+  );
+  as("u-cust-1");
+  await step("exportMyData", () => api.exportMyData());
+  // The customer who signed up at the top of this file has nothing open.
+  const signedUp = getState().users.find(
+    (u) => u.email === "new.person@example.test",
+  )!;
+  as(signedUp.user_id);
+  await step("requestAccountDeletion", () =>
+    api.requestAccountDeletion({
+      password: "a-long-mock-password",
+      confirm: "DELETE",
+    }),
+  );
+
   as("u-owner-1");
   await step("reportDashboard", () =>
     api.reportDashboard({ from: "2026-12-01", to: "2026-12-31" }),

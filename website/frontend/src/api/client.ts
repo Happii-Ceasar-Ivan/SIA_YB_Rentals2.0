@@ -4,14 +4,21 @@ import type { Transport, TransportRequest } from "./transport";
 import type {
   Accepted,
   AuditPage,
+  AccountDeletionRequest,
   AuditQuery,
   AvailabilityQuery,
   AvailabilityResponse,
   Branch,
+  BranchBookingsQuery,
   BranchCode,
   CancelResult,
   CheckoutResponse,
+  DamageReportPage,
+  DamageReportsQuery,
   Dashboard,
+  DataExport,
+  DeletionResult,
+  DeskBookingPage,
   DashboardQuery,
   DlqMessages,
   DlqMessagesQuery,
@@ -45,6 +52,8 @@ import type {
   Quote,
   QuoteRequest,
   RateCard,
+  RateScheduleRequest,
+  RatesScheduled,
   ReleaseRequest,
   ReleaseResult,
   Rental,
@@ -386,6 +395,22 @@ export function createApiClient({
     /** The CSV text. The caller saves it as a Blob (a plain link cannot send the token). */
     reportExportCsv: (query: ExportCsvQuery) =>
       call<string>("reportExportCsv", { query: q(query), accept: "text/csv" }),
+    // B7: desk search, damage reports, rate scheduling, privacy
+    /** The search text goes in the query only for this call: never log, store or echo it. */
+    searchBranchBookings: (branch: BranchCode, query: BranchBookingsQuery) =>
+      call<DeskBookingPage>("searchBranchBookings", {
+        params: { id: branch },
+        query: q(query),
+      }),
+    listDamageReports: (query: DamageReportsQuery = {}) =>
+      call<DamageReportPage>("listDamageReports", { query: q(query) }),
+    putRates: (body: RateScheduleRequest) =>
+      call<RatesScheduled>("putRates", { body }),
+    /** The JSON text is the customer's own data: the caller saves it as a file and keeps no copy. */
+    exportMyData: () => call<DataExport>("exportMyData"),
+    /** The password is sent once in the body and never kept. */
+    requestAccountDeletion: (body: AccountDeletionRequest) =>
+      call<DeletionResult>("requestAccountDeletion", { body }),
   };
 }
 

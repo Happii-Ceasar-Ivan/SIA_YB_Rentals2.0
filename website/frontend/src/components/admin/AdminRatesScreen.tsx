@@ -4,8 +4,10 @@ import { CLASS_NAME } from "@/components/home/classes";
 import { LoadProblem } from "@/components/site/LoadProblem";
 import { RATES_ERROR, useRateCard } from "@/components/site/data";
 import { formatPeso } from "@/components/site/format";
+import { useSession } from "@/api/session/useSession";
 import "@/components/desk/desk.css";
 import "./admin.css";
+import { RateScheduleForm } from "./RateScheduleForm";
 
 const dayFmt = new Intl.DateTimeFormat("en-GB", {
   day: "numeric",
@@ -24,6 +26,7 @@ function formatDay(iso: string): string {
 export function AdminRatesScreen() {
   const rates = useRateCard();
   const card = rates.status === "ready" ? rates.data : null;
+  const isOwner = useSession().user?.role === "owner_admin";
 
   return (
     <section
@@ -34,8 +37,10 @@ export function AdminRatesScreen() {
         <div>
           <h1 id="admin-rates-title">Rate card</h1>
           <p>
-            The rates customers see, as the server sends them. Editing rates is
-            not part of this version.
+            The rates customers see today, as the server sends them.{" "}
+            {isOwner
+              ? "You can schedule new rates from a future date below."
+              : "Only the owner can schedule new rates."}
           </p>
         </div>
       </div>
@@ -127,6 +132,12 @@ export function AdminRatesScreen() {
               </tbody>
             </table>
           </div>
+          <p className="desk-muted">
+            Drop-off fees are set by the team and can&apos;t be changed here. A
+            fee marked &quot;to be set&quot; is not added to any total yet.
+          </p>
+
+          {isOwner && <RateScheduleForm card={card} />}
         </>
       )}
     </section>

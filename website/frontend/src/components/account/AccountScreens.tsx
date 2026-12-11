@@ -34,6 +34,7 @@ import {
 } from "@/components/booking/payment";
 import { loginHref, retryWait } from "@/components/booking/vehicle-query";
 import { Field } from "@/components/you/Field";
+import { PrivacyActions } from "./PrivacyActions";
 import { DateTimePicker } from "@/components/search/DateTimePicker";
 import { earliestPickup } from "@/components/search/datetime";
 import {
@@ -144,7 +145,11 @@ export function AccountProfileScreen() {
   }
   return (
     <AccountFrame title="Your account">
-      {status === "unknown" && <p role="status">Checking your sign-in</p>}
+      {status === "unknown" && (
+        <div className="ac-loading">
+          <p role="status">Checking your sign-in</p>
+        </div>
+      )}
       {status === "anonymous" && <SignInPrompt next="/account" />}
       {status === "authenticated" && user?.role !== "customer" && (
         <p className="ac-message">This page is for customer accounts.</p>
@@ -210,6 +215,7 @@ export function AccountProfileScreen() {
                 Upload or update licence
               </Link>
             </section>
+            <PrivacyActions />
             <section className="ac-account-actions">
               <h2>Sign out</h2>
               <button

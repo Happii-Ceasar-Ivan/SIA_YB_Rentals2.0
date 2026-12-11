@@ -159,12 +159,19 @@ test("branch staff cannot open the fleet screens", async ({ page }) => {
   ).toHaveCount(0);
 });
 
-test("damage page is honest that the list is not available yet", async ({
+test("damage page lists reports with filters and an empty state", async ({
   page,
 }) => {
   await signInFleetAdmin(page, "/fleet-ops/damage");
-  await expect(page.getByText("Not available yet.")).toBeVisible();
-  await expect(page.locator("main a")).toHaveCount(0);
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Damage reports" }),
+  ).toBeVisible();
+  await expect(page.getByLabel("Severity")).toBeVisible();
+  await expect(page.getByLabel("Branch")).toBeVisible();
+  await expect(page.getByText("No damage reports match.")).toBeVisible();
+  await expect(page.getByText("reports shown")).toHaveCount(0);
+  await page.getByLabel("Severity").selectOption("SEVERE");
+  await expect(page.getByText("No damage reports match.")).toBeVisible();
 });
 
 test("filters and plate links take keyboard focus with a visible outline", async ({

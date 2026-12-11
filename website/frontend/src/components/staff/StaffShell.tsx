@@ -19,6 +19,7 @@ type NavItem = { href: string; label: string };
 const NAV: Record<Exclude<Role, "customer">, NavItem[]> = {
   branch_staff: [
     { href: "/desk", label: "Today" },
+    { href: "/desk/find", label: "Find booking" },
     { href: "/desk/licences", label: "Licence queue" },
   ],
   fleet_admin: [
@@ -26,7 +27,10 @@ const NAV: Record<Exclude<Role, "customer">, NavItem[]> = {
     { href: "/fleet-ops/pms", label: "PMS" },
     { href: "/fleet-ops/damage", label: "Damage" },
   ],
-  owner_admin: [{ href: "/exec", label: "Dashboard" }],
+  owner_admin: [
+    { href: "/exec", label: "Dashboard" },
+    { href: "/exec/rates", label: "Rates" },
+  ],
   it_admin: [
     { href: "/admin/users", label: "Users" },
     { href: "/admin/audit", label: "Audit" },
@@ -43,6 +47,8 @@ function isCurrent(role: Role, href: string, pathname: string): boolean {
       pathname.startsWith("/desk/release/") ||
       pathname.startsWith("/desk/return/")
     );
+  // Dashboard is only /exec itself, so it does not light up on /exec/rates.
+  if (role === "owner_admin" && href === "/exec") return pathname === "/exec";
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 

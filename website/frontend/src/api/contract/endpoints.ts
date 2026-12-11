@@ -7,7 +7,11 @@ import {
   CancelResultSchema,
   CheckoutResponseSchema,
   CsvSchema,
+  DamageReportPageSchema,
   DashboardSchema,
+  DataExportSchema,
+  DeletionResultSchema,
+  DeskBookingPageSchema,
   DlqMessagesSchema,
   DlqQueueListSchema,
   DlqReplaySchema,
@@ -25,6 +29,7 @@ import {
   PresignedUrlSchema,
   QuoteSchema,
   RateCardSchema,
+  RatesScheduledSchema,
   ReleaseResultSchema,
   RentalListSchema,
   RentalSchema,
@@ -51,7 +56,7 @@ export type EndpointSource =
 export interface EndpointRow {
   /** Name of the client function that calls this endpoint. */
   id: string;
-  method: "GET" | "POST" | "PATCH";
+  method: "GET" | "POST" | "PATCH" | "PUT";
   /** Path below /api/v1, OpenAPI style: {id} for parameters. */
   path: string;
   status: EndpointStatus;
@@ -428,6 +433,44 @@ export const ENDPOINTS: readonly EndpointRow[] = [
     "B5",
     200,
     CsvSchema,
+  ),
+  // B7: desk booking search, damage reports, rate scheduling, privacy (RA 10173)
+  row(
+    "searchBranchBookings",
+    "GET",
+    "/branches/{id}/bookings",
+    "LIVE",
+    "B7",
+    200,
+    DeskBookingPageSchema,
+  ),
+  row(
+    "listDamageReports",
+    "GET",
+    "/damage-reports",
+    "LIVE",
+    "B7",
+    200,
+    DamageReportPageSchema,
+  ),
+  row("putRates", "PUT", "/rates", "LIVE", "B7", 200, RatesScheduledSchema),
+  row(
+    "exportMyData",
+    "POST",
+    "/me/data-export",
+    "LIVE",
+    "B7",
+    200,
+    DataExportSchema,
+  ),
+  row(
+    "requestAccountDeletion",
+    "POST",
+    "/me/deletion-request",
+    "LIVE",
+    "B7",
+    202,
+    DeletionResultSchema,
   ),
 ];
 

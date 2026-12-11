@@ -110,6 +110,18 @@
   text-transform: uppercase;
 }
 
+.desk-search-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  align-items: flex-end;
+}
+
+.desk-search-row .desk-field {
+  flex: 1 1 16rem;
+}
+
+.desk-field input,
 .desk-field textarea {
   width: 100%;
   min-height: var(--target-min);
@@ -390,7 +402,18 @@
 
 .desk-empty {
   margin: 0;
+  min-height: 1.4em;
   color: var(--on-dark-muted);
+}
+
+.desk-page .yu-hint {
+  color: var(--on-dark-muted);
+}
+
+.desk-page .yu-field-error {
+  padding-left: var(--s-2);
+  border-left: 3px solid var(--signal-red);
+  color: var(--on-dark);
 }
 
 .desk-table-wrap {
