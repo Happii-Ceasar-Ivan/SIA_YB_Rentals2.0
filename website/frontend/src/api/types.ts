@@ -314,6 +314,32 @@ export interface DashboardQuery extends ReportPeriodQuery {
 export interface ExportCsvQuery extends ReportPeriodQuery {
   type: "bookings" | "payments";
 }
+export interface BranchBookingsQuery {
+  q: string; // 3..64 characters: letters, digits, space, - . '
+  limit?: number; // 1..50, default 20
+  offset?: number; // 0..1000
+}
+export type DamageSeverity = "MINOR" | "MODERATE" | "SEVERE";
+export interface DamageReportsQuery {
+  severity?: DamageSeverity;
+  branch?: BranchCode; // where the car really came back
+  limit?: number; // 1..100, default 50
+  offset?: number; // 0..10000
+}
+export interface RateScheduleItem {
+  branch: BranchCode;
+  vehicle_class: VehicleClass;
+  daily_rate: number; // > 0, at most 100000, two decimals
+  overdue_hourly_rate: number; // > 0, at most 10000, two decimals
+}
+export interface RateScheduleRequest {
+  effective_from: string; // YYYY-MM-DD, after today in Asia/Manila
+  rates: RateScheduleItem[]; // 1..9, one per (branch, class)
+}
+export interface AccountDeletionRequest {
+  password: string; // 1..256, the current password
+  confirm: "DELETE";
+}
 export interface TodayQuery {
   day?: string; // YYYY-MM-DD, default today in Asia/Manila
 }
@@ -368,4 +394,11 @@ export type {
   StaffUserPage,
   StaffUserCreated,
   SetupLinkSent,
+  DeskBooking,
+  DeskBookingPage,
+  DamageReport,
+  DamageReportPage,
+  RatesScheduled,
+  DataExport,
+  DeletionResult,
 } from "./schemas";

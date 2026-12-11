@@ -118,7 +118,7 @@
   opacity: 0.65;
 }
 
-.sd-button:focus-visible {
+.sd-button:focus {
   outline: 3px solid var(--ink);
   outline-offset: 2px;
 }

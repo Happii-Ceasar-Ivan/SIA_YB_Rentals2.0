@@ -1,8 +1,14 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { api, ApiProblem, type Maintenance, type Vehicle } from "@/api";
-import { DamageGapScreen } from "./DamageGapScreen";
+import {
+  api,
+  ApiProblem,
+  type DamageReport,
+  type Maintenance,
+  type Vehicle,
+} from "@/api";
+import { DamageReportsScreen } from "./DamageReportsScreen";
 import { MaintenanceScreen } from "./MaintenanceScreen";
 import { PmsBoardScreen } from "./PmsBoardScreen";
 import { VehicleCreateScreen } from "./VehicleCreateScreen";
@@ -458,15 +464,137 @@ describe("MaintenanceScreen", () => {
   });
 });
 
-describe("DamageGapScreen", () => {
-  it("is an honest not-available page with no links and no API call", () => {
-    const list = vi.spyOn(api, "vehicles");
-    render(<DamageGapScreen />);
+const dmg = (n: number, extra: Partial<DamageReport> = {}): DamageReport => ({
+  id: `d-${n}`,
+  rental_id: `r-${n}`,
+  vehicle_id: n,
+  plate: `YB-${String(n).padStart(4, "0")}`,
+  vehicle_class: "ECONOMY_SEDAN",
+  severity: "MINOR",
+  notes: `Scratch ${n}.`,
+  return_branch: "QC",
+  photo_count: 2,
+  created_at: "2026-05-02T10:00:00+08:00",
+  ...extra,
+});
+
+const damagePage = (
+  items: DamageReport[],
+  total = items.length,
+  offset = 0,
+) => ({
+  items,
+  total,
+  limit: 50,
+  offset,
+});
+
+describe("DamageReportsScreen", () => {
+  it("shows a loading status, then the rows exactly as sent", async () => {
+    vi.spyOn(api, "listDamageReports").mockResolvedValue(
+      damagePage([
+        dmg(1, {
+          severity: "SEVERE",
+          notes: "<b>Door</b> dented; call 0917 000 0000",
+          return_branch: "MKT",
+          photo_count: 3,
+        }),
+        dmg(2),
+      ]),
+    );
+    render(<DamageReportsScreen />);
+    expect(screen.getByRole("status")).toHaveTextContent("Loading damage");
+    const table = await screen.findByRole("table", { name: "Damage reports" });
+    const rows = within(table).getAllByRole("row");
+    expect(rows).toHaveLength(3);
+    expect(within(rows[1]).getByText("YB-0001")).toBeVisible();
+    expect(within(rows[1]).getByText("Severe")).toBeVisible();
+    expect(within(rows[1]).getByText("Makati Business District")).toBeVisible();
+    expect(within(rows[1]).getByText("May 2, 2026")).toBeVisible();
+    expect(within(rows[1]).getByText("3")).toBeVisible();
+    // notes are plain text: the tag characters stay visible, no element is made
     expect(
-      screen.getByRole("heading", { level: 1, name: "Damage reports" }),
+      within(rows[1]).getByText("<b>Door</b> dented; call 0917 000 0000"),
     ).toBeVisible();
-    expect(screen.getByText("Not available yet.")).toBeVisible();
-    expect(screen.queryAllByRole("link")).toHaveLength(0);
-    expect(list).not.toHaveBeenCalled();
+    expect(table.querySelector("b")).toBeNull();
+    expect(screen.getByText("2 of 2 reports shown")).toBeVisible();
+  });
+
+  it("says so when there are no reports", async () => {
+    vi.spyOn(api, "listDamageReports").mockResolvedValue(damagePage([]));
+    render(<DamageReportsScreen />);
+    expect(await screen.findByText("No damage reports match.")).toBeVisible();
+    expect(screen.queryByRole("table")).toBeNull();
+  });
+
+  it("filters by severity and branch on the server and starts again at the first page", async () => {
+    const list = vi
+      .spyOn(api, "listDamageReports")
+      .mockResolvedValue(damagePage([dmg(1)]));
+    const user = userEvent.setup();
+    render(<DamageReportsScreen />);
+    await screen.findByRole("table");
+    expect(list).toHaveBeenCalledWith({});
+
+    await user.selectOptions(screen.getByLabelText("Severity"), "SEVERE");
+    await waitFor(() =>
+      expect(list).toHaveBeenLastCalledWith({ severity: "SEVERE" }),
+    );
+    await user.selectOptions(screen.getByLabelText("Branch"), "MKT");
+    await waitFor(() =>
+      expect(list).toHaveBeenLastCalledWith({
+        severity: "SEVERE",
+        branch: "MKT",
+      }),
+    );
+  });
+
+  it("loads more with the next offset and appends the rows", async () => {
+    const list = vi
+      .spyOn(api, "listDamageReports")
+      .mockResolvedValueOnce(damagePage([dmg(1), dmg(2)], 3))
+      .mockResolvedValueOnce(damagePage([dmg(3)], 3, 2));
+    const user = userEvent.setup();
+    render(<DamageReportsScreen />);
+    expect(await screen.findByText("2 of 3 reports shown")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Load more" }));
+    expect(await screen.findByText("3 of 3 reports shown")).toBeVisible();
+    expect(list).toHaveBeenLastCalledWith({ offset: 2 });
+    expect(screen.getByText("YB-0003")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+  });
+
+  it("shows the server's 403 in plain words, with no table", async () => {
+    vi.spyOn(api, "listDamageReports").mockRejectedValue(problem(403));
+    render(<DamageReportsScreen />);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Only fleet admins can open damage reports.",
+    );
+    expect(screen.queryByRole("table")).toBeNull();
+  });
+
+  it("offers Try again after another failure", async () => {
+    const list = vi
+      .spyOn(api, "listDamageReports")
+      .mockRejectedValueOnce(problem(500))
+      .mockResolvedValueOnce(damagePage([dmg(1)]));
+    const user = userEvent.setup();
+    render(<DamageReportsScreen />);
+    await user.click(await screen.findByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("YB-0001")).toBeVisible();
+    expect(list).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps notes out of the console, the address and storage", async () => {
+    vi.spyOn(api, "listDamageReports").mockResolvedValue(
+      damagePage([dmg(1, { notes: "Owner Juan, 0917 123 4567" })]),
+    );
+    render(<DamageReportsScreen />);
+    await screen.findByRole("table");
+    expect(logs.flat().map(String).join(" ")).not.toContain("0917");
+    expect(window.location.href).not.toContain("0917");
+    expect(
+      JSON.stringify({ ...localStorage, ...sessionStorage }),
+    ).not.toContain("0917");
   });
 });

@@ -134,3 +134,25 @@
   font: 700 var(--type-title-size) / 1.1 var(--font-sign);
   text-transform: uppercase;
 }
+
+/* Damage reports: two filters, free-text notes shown as plain text. */
+.fo-filters.fo-filters-two {
+  grid-template-columns: repeat(2, minmax(0, 16rem));
+}
+
+.fo-page .fo-notes {
+  max-width: 28rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.fo-page .fo-severity.is-severe {
+  border-color: var(--signal-red);
+  color: var(--on-dark);
+}
+
+@media (max-width: 620px) {
+  .fo-filters.fo-filters-two {
+    grid-template-columns: 1fr;
+  }
+}

@@ -96,3 +96,42 @@ test("customer A cannot open customer B's booking URL", async ({ page }) => {
     await api.dispose();
   }
 });
+
+test("branch staff of one branch get 403 searching another branch", async () => {
+  test.skip(
+    !process.env.F3_API_ORIGIN,
+    "Needs the real stack: set F3_API_ORIGIN to run it.",
+  );
+  test.skip(
+    !process.env.F4_STAFF_MKT_EMAIL || !process.env.F4_STAFF_MKT_PASSWORD,
+    "Needs a seeded MKT branch_staff account: set F4_STAFF_MKT_EMAIL and F4_STAFF_MKT_PASSWORD.",
+  );
+  const api = await request.newContext({ baseURL: API });
+  try {
+    const login = await api.post("/api/v1/auth/login", {
+      data: {
+        email: process.env.F4_STAFF_MKT_EMAIL,
+        password: process.env.F4_STAFF_MKT_PASSWORD,
+        ...(process.env.F4_STAFF_MKT_TOTP
+          ? { totp: process.env.F4_STAFF_MKT_TOTP }
+          : {}),
+      },
+    });
+    expect(login.status()).toBe(200);
+    const headers = {
+      Authorization: `Bearer ${(await login.json()).access_token as string}`,
+    };
+    const other = await api.get("/api/v1/branches/QC/bookings", {
+      headers,
+      params: { q: "abc" },
+    });
+    expect(other.status()).toBe(403);
+    const own = await api.get("/api/v1/branches/MKT/bookings", {
+      headers,
+      params: { q: "abc" },
+    });
+    expect(own.status()).toBe(200);
+  } finally {
+    await api.dispose();
+  }
+});
