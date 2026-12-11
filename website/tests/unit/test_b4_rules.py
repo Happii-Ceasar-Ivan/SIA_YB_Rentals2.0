@@ -76,30 +76,6 @@ def test_returned_somewhere_cheaper_gets_no_credit():
     assert r["lines"] == [] and r["total"] == D(0)
 
 
-def test_booked_fee_set_and_planned_branch_adds_no_dropoff_even_if_fee_rose():
-    """B7X-1: the fee was set at booking and the car came back where planned: no extra, whatever the fee is now."""
-    r = charges(planned_return="NAIA", actual_return="NAIA", dropoff_already_charged=D(400), booked_fee_set=True)
-    assert r["lines"] == [] and r["total"] == D(0) and not r["dropoff_pending"]
-
-
-def test_old_behaviour_kept_without_booked_fee_set():
-    r = charges(planned_return="NAIA", actual_return="NAIA", dropoff_already_charged=D(400))
-    assert r["total"] == D(100) and r["lines"][0]["code"] == "DROPOFF"
-
-
-def test_fee_unset_at_booking_is_charged_at_return_fee_in_force():
-    r = charges(planned_return="NAIA", actual_return="NAIA", dropoff_already_charged=D(0), booked_fee_set=False)
-    assert r["total"] == D(500) and r["lines"][0]["code"] == "DROPOFF"
-
-
-def test_other_branch_pays_current_fee_minus_charged_never_negative():
-    r = charges(planned_return="MKT", actual_return="NAIA", dropoff_already_charged=D(300), booked_fee_set=True)
-    assert r["total"] == D(200)                      # NAIA fee 500 now, 300 already charged
-    r = charges(planned_return="QC", actual_return="NAIA", pickup="MKT", dropoff_already_charged=D(900),
-                booked_fee_set=True)
-    assert r["lines"] == [] and r["total"] == D(0)   # fee below what was paid: no credit (D-31)
-
-
 def test_unknown_branch_is_refused():
     with pytest.raises(ValueError):
         charges(actual_return="PASIG")

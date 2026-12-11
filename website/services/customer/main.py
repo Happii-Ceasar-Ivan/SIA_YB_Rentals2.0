@@ -33,7 +33,6 @@ from redis.exceptions import RedisError
 
 from customer.export_gather import ExportUnavailable, gather_export
 from customer import crypto, mailer, mfa, ratelimit, tokens, uploads
-from customer.purge import run_purge
 from customer.user_rules import admin_change_allowed
 from shared.internal_guard import InternalKeyMiddleware
 from shared.internal_key import key_from_env
@@ -45,7 +44,6 @@ from shared import privacy, token_version
 from shared.events import EventBus
 from shared.logging import TraceLogMiddleware, get_trace_id, outgoing_headers, setup_logging
 from shared.outbox import OutboxRelay, enqueue
-from shared.purge import PurgeLoop
 
 setup_logging("customer")
 log = logging.getLogger("customer")
@@ -146,10 +144,7 @@ async def lifespan(app: FastAPI):
     state["relay"].start()
     republisher = asyncio.create_task(_republisher())
     sweeper = asyncio.create_task(_object_sweeper())
-    state["purge"] = PurgeLoop(lambda: run_purge(state["pool"]))      # B7X-3: dry-run unless RETENTION_PURGE_DRY_RUN=false
-    state["purge"].start()
     yield
-    await state["purge"].stop()
     republisher.cancel()
     sweeper.cancel()
     await asyncio.gather(republisher, sweeper, return_exceptions=True)

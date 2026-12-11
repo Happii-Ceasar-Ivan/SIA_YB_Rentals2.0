@@ -48,8 +48,6 @@ from shared.consume import consume_with_dlq
 from shared.events import EventBus
 from shared.logging import TraceLogMiddleware, outgoing_headers, setup_logging, trace_headers
 from shared.outbox import OutboxRelay, enqueue
-from shared.purge import PurgeLoop
-from billing.purge import run_purge
 from shared.webhooks import fresh, internal_api_key, valid_signature
 
 setup_logging("billing")
@@ -337,10 +335,7 @@ async def lifespan(app: FastAPI):
     await consume_with_dlq(bus, "billing.booking.q", ["booking.cancelled", "booking.expired"], on_booking_closed)
     await consume_with_dlq(bus, "billing.customer.q", [privacy.QUEUE_BINDING], on_customer_deleted)
     worker = asyncio.create_task(_refund_worker())
-    purge_loop = PurgeLoop(lambda: run_purge(state["pool"]))   # B7X-3: dry-run unless RETENTION_PURGE_DRY_RUN=false
-    purge_loop.start()
     yield
-    await purge_loop.stop()
     worker.cancel()
     await state["relay"].stop()
     await state["fleet"].aclose()
@@ -574,14 +569,11 @@ async def create_return_invoice(body: ReturnInvoiceIn, request: Request):
             charged = await conn.fetchval(
                 "SELECT coalesce(sum(amount), 0) FROM billing.invoice_lines WHERE invoice_id = $1 AND code = 'DROPOFF'",
                 base["id"])
-            booked_fee_set = await conn.fetchval(     # B7X-1: the booking invoice charged a real (non-NULL) fee
-                "SELECT EXISTS (SELECT 1 FROM billing.invoice_lines WHERE invoice_id = $1 AND code = 'DROPOFF' "
-                "AND amount IS NOT NULL)", base["id"])
             try:
                 res = return_charges(pickup=body.pickup_branch, planned_return=body.planned_return_branch,
                                      actual_return=body.return_branch, fees=card["fees"],
                                      dropoff_already_charged=Decimal(charged), hours_late=hours,
-                                     hourly_rate=card["hourly"][key], booked_fee_set=bool(booked_fee_set))
+                                     hourly_rate=card["hourly"][key])
             except ValueError as exc:
                 return problem(422, "Cannot price this return", str(exc))
             existing = await conn.fetchrow(

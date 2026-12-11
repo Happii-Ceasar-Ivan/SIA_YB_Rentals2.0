@@ -38,7 +38,6 @@ from fastapi import Depends, FastAPI, Header, Query, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field, model_validator
 
-from booking.purge import run_purge
 from rules.pricing import build_quote
 from shared.internal_guard import InternalKeyMiddleware
 from shared.internal_key import key_from_env
@@ -50,7 +49,6 @@ from shared.desk_lookup import check_q, parse_q
 from shared.consume import consume_with_dlq
 from shared.events import EventBus
 from shared.outbox import OutboxRelay, enqueue
-from shared.purge import PurgeLoop
 from shared.logging import TraceLogMiddleware, outgoing_headers, setup_logging
 
 setup_logging("booking")
@@ -314,10 +312,7 @@ async def lifespan(app: FastAPI):
     await consume_with_dlq(bus, "booking.rental.q", ["rental.released", "rental.returned"], on_rental_event)
     await consume_with_dlq(bus, "booking.customer.q", [privacy.QUEUE_BINDING], on_customer_deleted)
     sweeper = asyncio.create_task(_hold_sweeper())
-    state["purge"] = PurgeLoop(lambda: run_purge(state["pool"]))      # B7X-3: dry-run unless RETENTION_PURGE_DRY_RUN=false
-    state["purge"].start()
     yield
-    await state["purge"].stop()
     sweeper.cancel()
     await state["relay"].stop()
     await state["http"].aclose()
