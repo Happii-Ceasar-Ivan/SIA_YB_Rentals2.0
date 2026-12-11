@@ -569,14 +569,11 @@ async def create_return_invoice(body: ReturnInvoiceIn, request: Request):
             charged = await conn.fetchval(
                 "SELECT coalesce(sum(amount), 0) FROM billing.invoice_lines WHERE invoice_id = $1 AND code = 'DROPOFF'",
                 base["id"])
-            booked_fee_set = await conn.fetchval(     # B7X-1: the booking invoice charged a real (non-NULL) fee
-                "SELECT EXISTS (SELECT 1 FROM billing.invoice_lines WHERE invoice_id = $1 AND code = 'DROPOFF' "
-                "AND amount IS NOT NULL)", base["id"])
             try:
                 res = return_charges(pickup=body.pickup_branch, planned_return=body.planned_return_branch,
                                      actual_return=body.return_branch, fees=card["fees"],
                                      dropoff_already_charged=Decimal(charged), hours_late=hours,
-                                     hourly_rate=card["hourly"][key], booked_fee_set=bool(booked_fee_set))
+                                     hourly_rate=card["hourly"][key])
             except ValueError as exc:
                 return problem(422, "Cannot price this return", str(exc))
             existing = await conn.fetchrow(

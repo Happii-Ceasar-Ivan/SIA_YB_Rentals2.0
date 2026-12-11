@@ -74,24 +74,6 @@ class RatesPut(BaseModel):
     rates: list[RateIn] = Field(min_length=1, max_length=9)
 
 
-class FeeIn(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
-    from_: Branch = Field(alias="from")
-    to: Branch
-    fee: Decimal = Field(ge=0, le=100000, max_digits=10, decimal_places=2)
-
-
-class FeesPut(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    effective_from: date
-    fees: list[FeeIn] = Field(min_length=1, max_length=3)
-
-
-class _FeeConflict(Exception):
-    def __init__(self, a: str, b: str, effective_from: date):
-        self.a, self.b, self.effective_from = a, b, effective_from
-
-
 class _RateConflict(Exception):
     def __init__(self, rate: "RateIn", effective_from: date):
         self.rate, self.effective_from = rate, effective_from
@@ -170,18 +152,14 @@ async def rates():
                              ORDER BY effective_from DESC LIMIT 1) r ON true
                ORDER BY b.sort_order, c.sort_order""", _manila_today())
         fees = await conn.fetch(
-            """SELECT f.branch_a, f.branch_b, f.fee, f.effective_from FROM (
-                 SELECT DISTINCT ON (branch_a, branch_b) branch_a, branch_b, fee, effective_from
-                 FROM fleet.dropoff_fees WHERE effective_from <= $1
-                 ORDER BY branch_a, branch_b, effective_from DESC) f
+            """SELECT f.branch_a, f.branch_b, f.fee FROM fleet.dropoff_fees f
                JOIN fleet.branches a ON a.code = f.branch_a JOIN fleet.branches b ON b.code = f.branch_b
-               ORDER BY least(a.sort_order, b.sort_order), greatest(a.sort_order, b.sort_order)""", _manila_today())
+               ORDER BY least(a.sort_order, b.sort_order), greatest(a.sort_order, b.sort_order)""")
         order = {r["code"]: r["sort_order"] for r in await conn.fetch("SELECT code, sort_order FROM fleet.branches")}
     pairs = []
     for f in fees:  # list each pair once, in branch display order (QC, MKT, NAIA)
         a, b = sorted((f["branch_a"], f["branch_b"]), key=order.get)
-        pairs.append({"from": a, "to": b, "fee": None if f["fee"] is None else float(f["fee"]),
-                      "effective_from": f["effective_from"].isoformat()})
+        pairs.append({"from": a, "to": b, "fee": None if f["fee"] is None else float(f["fee"])})
     by_class: dict[str, list] = {}
     for r in branch_rates:          # already in branch order; a (branch, class) with no row is left out
         by_class.setdefault(r["vehicle_class"], []).append(r)
@@ -260,68 +238,6 @@ async def put_rates(body: RatesPut, request: Request):
                        effective_from=c.effective_from.isoformat())
     except (asyncpg.InsufficientPrivilegeError, asyncpg.exceptions.DataError):
         return problem(422, "Rate not accepted")
-    return _json({"effective_from": body.effective_from.isoformat(), "currency": "PHP",
-                  "scheduled": scheduled, "unchanged": unchanged})
-
-
-def _fee_json(fee, effective_from=None) -> dict:
-    out = {"fee": None if fee is None else float(fee)}
-    return out if effective_from is None else {"effective_from": effective_from.isoformat()} | out
-
-
-@app.put("/v1/rates/dropoff-fees")
-async def put_dropoff_fees(body: FeesPut, request: Request):
-    """B7X-1 / FR-ADM-003 / BR8: owner schedules drop-off fees from a future Manila date; append-only,
-    one audit row per new row. A pair is symmetric: either order is accepted, stored as branch_a < branch_b."""
-    ident = identity(request)
-    if ident.role != "owner_admin":
-        return problem(403, "Forbidden")
-    if body.effective_from <= _manila_today():
-        return problem(422, "effective_from must be after today (Asia/Manila)")
-    items = []
-    for f in body.fees:
-        if f.from_ == f.to:
-            return problem(422, "A drop-off fee needs two different branches")
-        a, b = sorted((f.from_, f.to))
-        items.append((a, b, f.fee))
-    if len({(a, b) for a, b, _ in items}) != len(items):
-        return problem(422, "Each branch pair may appear once")
-    order = {"QC": 1, "MKT": 2, "NAIA": 3}      # display order (D-24), for the response only
-    scheduled, unchanged = [], []
-    try:
-        async with state["pool"].acquire() as conn:
-            async with conn.transaction():
-                for a, b, fee in items:
-                    before = await conn.fetchrow(
-                        """SELECT effective_from, fee FROM fleet.dropoff_fees
-                           WHERE branch_a = $1 AND branch_b = $2 AND effective_from < $3
-                           ORDER BY effective_from DESC LIMIT 1""", a, b, body.effective_from)
-                    prev = None if before is None else _fee_json(before["fee"], before["effective_from"])
-                    x, y = sorted((a, b), key=order.get)
-                    item = {"from": x, "to": y, "fee": float(fee)}
-                    new = await conn.fetchrow(
-                        """INSERT INTO fleet.dropoff_fees (branch_a, branch_b, effective_from, fee)
-                           VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING RETURNING branch_a""",
-                        a, b, body.effective_from, fee)
-                    if new is None:     # the natural key exists: same value = a repeat, different = conflict
-                        cur = await conn.fetchval(
-                            """SELECT fee FROM fleet.dropoff_fees
-                               WHERE branch_a = $1 AND branch_b = $2 AND effective_from = $3""",
-                            a, b, body.effective_from)
-                        if cur != fee:
-                            raise _FeeConflict(x, y, body.effective_from)
-                        unchanged.append(item)
-                        continue
-                    await _audit(conn, ident.user_id, "dropoff_fee.schedule",
-                                 f"{a}:{b}:{body.effective_from.isoformat()}",
-                                 {"effective_from": body.effective_from.isoformat(), "before": prev,
-                                  "after": _fee_json(fee)}, entity="dropoff_fee")
-                    scheduled.append(item | {"previous": prev})
-    except _FeeConflict as c:
-        return problem(409, "A different drop-off fee is already scheduled for that date",
-                       **{"from": c.a, "to": c.b, "effective_from": c.effective_from.isoformat()})
-    except (asyncpg.InsufficientPrivilegeError, asyncpg.exceptions.DataError):
-        return problem(422, "Drop-off fee not accepted")
     return _json({"effective_from": body.effective_from.isoformat(), "currency": "PHP",
                   "scheduled": scheduled, "unchanged": unchanged})
 
