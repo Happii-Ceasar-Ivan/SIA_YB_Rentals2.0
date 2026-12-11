@@ -112,6 +112,15 @@
 .gantry-login:hover {
   background: var(--signal-red-press);
 }
+.gantry-login.gantry-login--quiet {
+  background: transparent;
+  color: var(--on-dark);
+  border: 1px solid var(--on-dark-muted);
+}
+.gantry-login.gantry-login--quiet:hover {
+  background: transparent;
+  border-color: var(--on-dark);
+}
 .gantry-logout,
 .gantry-session-status {
   display: inline-flex;

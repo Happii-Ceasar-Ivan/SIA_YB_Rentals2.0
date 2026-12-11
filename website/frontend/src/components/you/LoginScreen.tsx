@@ -34,6 +34,7 @@ export function LoginScreen({ next: rawNext }: { next?: string }) {
   const [needCode, setNeedCode] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
+  const [badCredentials, setBadCredentials] = useState(false);
   const [codeError, setCodeError] = useState<string>();
   const [setupToken, setSetupToken] = useState<string | null>(null);
   const [enrollment, setEnrollment] = useState<MfaEnrollOut | null>(null);
@@ -97,6 +98,7 @@ export function LoginScreen({ next: rawNext }: { next?: string }) {
     e.preventDefault();
     if (busy) return;
     setNotice(null);
+    setBadCredentials(false);
     setCodeError(undefined);
     if (needCode && !/^\d{6}$/.test(totp.trim())) {
       setCodeError("Enter the 6-digit code from your authenticator app.");
@@ -124,6 +126,7 @@ export function LoginScreen({ next: rawNext }: { next?: string }) {
           setNeedCode(true);
           return;
         }
+        setBadCredentials(true);
         setNotice({
           title: needCode
             ? "That email, password or code is not right."
@@ -261,7 +264,7 @@ export function LoginScreen({ next: rawNext }: { next?: string }) {
         noValidate
       >
         {notice && (
-          <ProblemNotice title={notice.title}>
+          <ProblemNotice id="login-notice" title={notice.title}>
             {notice.detail && <p>{notice.detail}</p>}
           </ProblemNotice>
         )}
@@ -273,6 +276,8 @@ export function LoginScreen({ next: rawNext }: { next?: string }) {
           inputMode="email"
           maxLength={254}
           required
+          aria-invalid={badCredentials ? true : undefined}
+          aria-describedby={badCredentials ? "login-notice" : undefined}
           value={email}
           onChange={(e) => setEmail(e.target.value)}
         />
@@ -283,6 +288,8 @@ export function LoginScreen({ next: rawNext }: { next?: string }) {
           autoComplete="current-password"
           maxLength={128}
           required
+          aria-invalid={badCredentials ? true : undefined}
+          aria-describedby={badCredentials ? "login-notice" : undefined}
           value={password}
           onChange={(e) => setPassword(e.target.value)}
         />

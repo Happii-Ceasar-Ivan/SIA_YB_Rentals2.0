@@ -155,6 +155,29 @@ describe("account booking screens", () => {
     ).toBeInTheDocument();
   });
 
+  it("links the missing-photo error to the file input", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, "me").mockResolvedValue({
+      user_id: "customer-1",
+      email: "ana@example.test",
+      role: "customer" as const,
+      branch: null,
+      name: "Ana",
+      mobile: null,
+      address: null,
+      mfa_enabled: false,
+      licence: null,
+    });
+    render(<LicenceAccountScreen />);
+    const file = await screen.findByLabelText(/photo of the licence/i);
+    await user.click(screen.getByRole("button", { name: /upload licence/i }));
+    expect(file).toHaveAttribute("aria-invalid", "true");
+    expect(file).toHaveAttribute("aria-describedby", "ac-licence-file-err");
+    expect(document.getElementById("ac-licence-file-err")).toHaveTextContent(
+      /\S/,
+    );
+  });
+
   it("explains a rejected licence upload with safe corrective guidance", async () => {
     const user = userEvent.setup();
     const profile = {

@@ -18,7 +18,9 @@ export function Field({
   const id = useId();
   const errId = `${id}-err`;
   const hintId = `${id}-hint`;
-  const described = [hint && hintId, error && errId].filter(Boolean).join(" ");
+  const described = [hint && hintId, error && errId, input["aria-describedby"]]
+    .filter(Boolean)
+    .join(" ");
   return (
     <div className="yu-field">
       <label htmlFor={id}>{label}</label>
@@ -26,7 +28,7 @@ export function Field({
         {...input}
         id={id}
         ref={inputRef}
-        aria-invalid={error ? true : undefined}
+        aria-invalid={error ? true : input["aria-invalid"]}
         aria-describedby={described || undefined}
       />
       {hint && (

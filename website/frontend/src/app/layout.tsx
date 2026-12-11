@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import localFont from "next/font/local";
+import { connection } from "next/server";
 import "./globals.css";
 import { SwRegister } from "./sw-register";
 
@@ -56,9 +57,10 @@ export const metadata: Metadata = {
   icons: { icon: "/icons/icon-192.png" },
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
+  await connection(); // render per request so the CSP nonce is fresh
   return (
     <html
       lang="en"

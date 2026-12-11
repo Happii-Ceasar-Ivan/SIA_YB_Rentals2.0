@@ -15,6 +15,9 @@ import {
   VEHICLE_STATUSES,
 } from "./types";
 
+// No JIT: zod probes Function(""), which the page CSP (no unsafe-eval) reports as a violation.
+z.config({ jitless: true });
+
 // Zod schemas for every response body, written from website/contract/openapi.v1.json
 // (1.0.0-b5). Types are inferred from these. Money fields are plain numbers as sent by
 // the server. Where the spec gives a schema no `required` list, its fields are optional

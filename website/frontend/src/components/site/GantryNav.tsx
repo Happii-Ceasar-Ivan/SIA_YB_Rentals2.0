@@ -103,7 +103,7 @@ export function GantryNav() {
       )}
       {status === "authenticated" && user?.role === "customer" && (
         <>
-          <Link className="gantry-login" href="/account">
+          <Link className="gantry-login gantry-login--quiet" href="/account">
             Account
           </Link>
           <button
@@ -117,7 +117,7 @@ export function GantryNav() {
         </>
       )}
       {status === "authenticated" && user?.role !== "customer" && (
-        <Link className="gantry-login" href="/staff">
+        <Link className="gantry-login gantry-login--quiet" href="/staff">
           Staff workspace
         </Link>
       )}

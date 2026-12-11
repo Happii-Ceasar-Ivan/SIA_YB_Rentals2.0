@@ -27,5 +27,8 @@ test("offline navigation shows the offline page, /api is not cached", async ({
   expect(cached.some((u) => new URL(u).pathname.startsWith("/api/"))).toBe(
     false,
   );
+  // The worker caches the offline page and nothing else.
+  expect(cached).toHaveLength(1);
+  expect(new URL(cached[0]).pathname).toBe("/offline");
   await context.setOffline(false);
 });

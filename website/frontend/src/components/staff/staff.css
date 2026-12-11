@@ -39,6 +39,7 @@
   align-items: center;
   min-height: var(--target-min);
   padding: 0 var(--s-3);
+  white-space: nowrap;
   color: var(--on-dark);
   font: 600 var(--type-sign-label-size) / 1.1 var(--font-sign);
   text-decoration: none;
@@ -46,15 +47,15 @@
 }
 
 .staff-signout {
-  border: 0;
+  border: 1px solid var(--on-dark-muted);
   border-radius: var(--r-control);
-  background: var(--signal-red);
-  color: var(--white);
+  background: transparent;
+  color: var(--on-dark);
   cursor: pointer;
 }
 
 .staff-signout:hover:not(:disabled) {
-  background: var(--signal-red-press);
+  border-color: var(--on-dark);
 }
 
 .staff-signout:disabled {
@@ -115,6 +116,23 @@
     grid-row: 2;
     grid-column: 1 / -1;
     border-top: 1px solid var(--seam);
+  }
+}
+
+@media (max-width: 600px) {
+  .staff-header nav {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .staff-header nav::-webkit-scrollbar {
+    display: none;
+  }
+
+  .staff-header nav a,
+  .staff-signout {
+    flex: none;
   }
 
   .staff-identity {

@@ -393,7 +393,7 @@ function invoiceFor(user: MockUser, inv: Invoice): Invoice {
 
 const DESK = ["branch_staff", "owner_admin"] as const;
 
-/** A queue name from the path; anything outside the eight dead-letter queues is 404. */
+/** A queue name from the path; anything outside the twelve dead-letter queues is 404. */
 function dlqQueue(name: string): (typeof DLQ_QUEUES)[number] {
   const q = DLQ_QUEUES.find((x) => x === name);
   if (!q) throw new Fail(404, "Not found", "Not a known dead-letter queue.");
