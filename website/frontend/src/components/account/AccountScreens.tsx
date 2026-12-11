@@ -390,7 +390,9 @@ export function LicenceAccountScreen() {
                 accept="image/jpeg,image/png,image/webp"
                 onChange={(e) => setFile(e.currentTarget.files?.[0] ?? null)}
                 aria-invalid={errors.file ? true : undefined}
-                aria-describedby={errors.file ? "ac-licence-file-err" : undefined}
+                aria-describedby={
+                  errors.file ? "ac-licence-file-err" : undefined
+                }
               />
               {errors.file && (
                 <span id="ac-licence-file-err" className="yu-field-error">

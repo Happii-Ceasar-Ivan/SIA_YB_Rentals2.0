@@ -18,11 +18,7 @@ export function Field({
   const id = useId();
   const errId = `${id}-err`;
   const hintId = `${id}-hint`;
-  const described = [
-    hint && hintId,
-    error && errId,
-    input["aria-describedby"],
-  ]
+  const described = [hint && hintId, error && errId, input["aria-describedby"]]
     .filter(Boolean)
     .join(" ");
   return (
