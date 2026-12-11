@@ -10,6 +10,7 @@ import {
   type BranchCode,
   type Quote,
   type QuoteLine,
+  type ShowcaseCar,
 } from "@/api";
 import { useSession } from "@/api/session/useSession";
 import { CLASS_NAME } from "@/components/home/classes";
@@ -26,6 +27,7 @@ import { branchLabel } from "@/components/site/branch-labels";
 import { formatPeso } from "@/components/site/format";
 import { LitNumeral } from "@/components/site/LitNumeral";
 import { BookingSteps } from "./BookingSteps";
+import { CarViewButton } from "@/components/viewer/CarViewButton";
 import { ProblemNotice } from "./ProblemNotice";
 import {
   carPath,
@@ -37,7 +39,13 @@ import {
 import "./vehicle.css";
 
 type Outcome =
-  | { key: string; quote: Quote; free: boolean | null; plate?: string }
+  | {
+      key: string;
+      quote: Quote;
+      free: boolean | null;
+      plate?: string;
+      look?: ShowcaseCar;
+    }
   | { key: string; error: unknown };
 
 type Failure = {
@@ -249,6 +257,17 @@ export function VehicleScreen({
         quote: q.value,
         free: a.status === "fulfilled" ? found !== undefined : null,
         plate: found?.plate,
+        // The car's own 3D look, from the availability data. A car with no look has no button.
+        look:
+          found?.look_code && found.paint_color && found.condition
+            ? {
+                plate: found.plate,
+                vehicle_class: found.vehicle_class,
+                look_code: found.look_code,
+                paint_color: found.paint_color,
+                condition: found.condition,
+              }
+            : undefined,
       });
     });
     return () => {
@@ -339,6 +358,11 @@ export function VehicleScreen({
               <p>
                 <span className="vd-plate">{current.plate}</span>
               </p>
+            )}
+            {current.look && (
+              <div className="vd-view3d">
+                <CarViewButton car={current.look} />
+              </div>
             )}
             <dl className="vd-facts">
               <div>

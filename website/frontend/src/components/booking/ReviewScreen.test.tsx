@@ -279,6 +279,9 @@ describe("ReviewScreen: Reserve", () => {
           vehicle_class: "ECONOMY_SEDAN",
           branch: "QC",
           daily_rate: 1500,
+          look_code: null,
+          paint_color: null,
+          condition: null,
         },
       ],
     });

@@ -248,6 +248,7 @@ beforeAll(async () => {
       branch: "QC",
     }),
   );
+  await step("showcase", () => api.showcase());
   await step("quote", () => api.quote(trip));
 
   as("u-fleet-1");

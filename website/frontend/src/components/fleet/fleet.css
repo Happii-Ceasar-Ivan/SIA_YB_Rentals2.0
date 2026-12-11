@@ -89,6 +89,24 @@
   font-weight: 500;
 }
 
+.fleet-expand {
+  justify-self: start;
+  min-height: var(--target-min);
+  padding: 0 var(--s-4);
+  border: 1px solid var(--control-edge);
+  border-radius: var(--r-control);
+  background: var(--white);
+  color: var(--ink);
+  font: 700 var(--type-sign-label-size) / 1.1 var(--font-sign);
+  text-transform: uppercase;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.fleet-expand:focus-visible {
+  outline: 3px solid var(--ink);
+  outline-offset: 2px;
+}
+
 /* price panel: asphalt so amber stays on dark; bolted corners */
 .fleet-price {
   position: relative;

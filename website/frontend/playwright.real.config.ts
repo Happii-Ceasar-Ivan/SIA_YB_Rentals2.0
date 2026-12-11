@@ -2,7 +2,7 @@ import { defineConfig, devices } from "@playwright/test";
 
 export default defineConfig({
   testDir: "e2e",
-  testMatch: /authorization\.real\.spec\.ts/,
+  testMatch: /(authorization|viewer)\.real\.spec\.ts/,
   outputDir: ".cache/test-results-real",
   reporter: "list",
   use: {
