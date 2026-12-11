@@ -16,6 +16,7 @@ from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel
 
 from notification import mailer, templates
+from notification.purge import run_purge
 from shared.internal_guard import InternalKeyMiddleware
 from shared.internal_key import key_from_env
 from shared.authz import BadIdentity, identity
@@ -25,6 +26,7 @@ from shared.common import create_pool, problem
 from shared.redact import mask, redact, redact_it, redact_owner
 from shared.consume import consume_with_dlq, declare_retry_queues, inject_test_fault, retry_or_dead_letter
 from shared.events import EventBus
+from shared.purge import PurgeLoop
 from shared.logging import (TraceLogMiddleware, mask_error, outgoing_headers, reset_context,
                             set_context_from_headers, setup_logging)
 
@@ -180,9 +182,12 @@ async def lifespan(app: FastAPI):
                                             "customer.staff.changed"])
     await queue.consume(handle)
     await consume_with_dlq(bus, "notification.customer.q", [privacy.QUEUE_BINDING], on_customer_deleted)
+    purge_loop = PurgeLoop(lambda: run_purge(pool))      # B7X-3: dry-run unless RETENTION_PURGE_DRY_RUN=false
+    purge_loop.start()
     try:
         yield
     finally:
+        await purge_loop.stop()
         await bus.close()
         await customer_http.aclose()
         await audit_http.aclose()

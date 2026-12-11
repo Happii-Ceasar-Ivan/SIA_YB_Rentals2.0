@@ -88,7 +88,7 @@ services:
 
   gateway:
     <<: *app
-    command: uvicorn gateway.main:app --host 0.0.0.0 --port 8080 --no-server-header
+    command: uvicorn gateway.main:app --host 0.0.0.0 --port 8080 --no-access-log --no-server-header
     ports: ["8080:8080"]
     environment:
       PORT: "8080"
@@ -131,6 +131,9 @@ services:
       FLEET_URL: http://fleet:8006
       CUSTOMER_URL: http://customer:8005       # B7-4: desk lookup asks customer for names (internal key)
       BOOKING_HOLD_MINUTES: ${BOOKING_HOLD_MINUTES:-15}
+      # B7X-3 (D-67): the purge only counts (dry run) until the owner sets RETENTION_PURGE_DRY_RUN=false.
+      RETENTION_PURGE_DRY_RUN: ${RETENTION_PURGE_DRY_RUN:-true}
+      RETENTION_PURGE_INTERVAL_SECONDS: ${RETENTION_PURGE_INTERVAL_SECONDS:-3600}
     depends_on:
       <<: *appdeps
       fleet: { condition: service_healthy }
@@ -143,6 +146,9 @@ services:
       <<: *appenv
       PORT: "8006"
       DATABASE_URL: postgresql://fleet_svc:${FLEET_DB_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      # B7X-3 (D-67): the purge only counts (dry run) until the owner sets RETENTION_PURGE_DRY_RUN=false.
+      RETENTION_PURGE_DRY_RUN: ${RETENTION_PURGE_DRY_RUN:-true}
+      RETENTION_PURGE_INTERVAL_SECONDS: ${RETENTION_PURGE_INTERVAL_SECONDS:-3600}
 
   # B4: release, return, desk dashboard, damage reports (FR-RENT-001..004, FR-DMG-001).
   rental:
@@ -199,6 +205,9 @@ services:
       WEBHOOK_SECRET: ${WEBHOOK_SECRET}
       FLEET_URL: http://fleet:8006
       MOCK_GATEWAY_URL: http://mock-gateway:8003
+      # B7X-3 (D-67): the purge only counts (dry run) until the owner sets RETENTION_PURGE_DRY_RUN=false.
+      RETENTION_PURGE_DRY_RUN: ${RETENTION_PURGE_DRY_RUN:-true}
+      RETENTION_PURGE_INTERVAL_SECONDS: ${RETENTION_PURGE_INTERVAL_SECONDS:-3600}
     depends_on:
       <<: *appdeps
       fleet: { condition: service_healthy }
@@ -243,6 +252,9 @@ services:
       MAIL_FROM: no-reply@ybrental.example
       # B6-7a: `_test_fail` payload hook for the retry tests. Default 0; only docker-compose.test.yml sets 1.
       NOTIFICATION_TEST_FAULTS: ${NOTIFICATION_TEST_FAULTS:-0}
+      # B7X-3 (D-67): the purge only counts (dry run) until the owner sets RETENTION_PURGE_DRY_RUN=false.
+      RETENTION_PURGE_DRY_RUN: ${RETENTION_PURGE_DRY_RUN:-true}
+      RETENTION_PURGE_INTERVAL_SECONDS: ${RETENTION_PURGE_INTERVAL_SECONDS:-3600}
     depends_on:
       <<: *appdeps
       customer: { condition: service_healthy }
@@ -256,6 +268,9 @@ services:
       <<: *appenv
       PORT: "8008"
       DATABASE_URL: postgresql://reporting_svc:${REPORTING_DB_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      # B7X-3 (D-67): the purge only counts (dry run) until the owner sets RETENTION_PURGE_DRY_RUN=false.
+      RETENTION_PURGE_DRY_RUN: ${RETENTION_PURGE_DRY_RUN:-true}
+      RETENTION_PURGE_INTERVAL_SECONDS: ${RETENTION_PURGE_INTERVAL_SECONDS:-3600}
       FLEET_URL: http://fleet:8006
     depends_on:
       <<: *appdeps
@@ -263,7 +278,7 @@ services:
 
   customer:
     <<: *app
-    command: uvicorn customer.main:app --host 0.0.0.0 --port 8005 --no-server-header
+    command: uvicorn customer.main:app --host 0.0.0.0 --port 8005 --no-access-log --no-server-header
     environment:
       <<: *appenv
       PORT: "8005"
@@ -286,6 +301,9 @@ services:
       MINIO_ACCESS_KEY: ${MINIO_ROOT_USER}
       MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
       MINIO_BUCKET: licences
+      # B7X-3 (D-67): the purge only counts (dry run) until the owner sets RETENTION_PURGE_DRY_RUN=false.
+      RETENTION_PURGE_DRY_RUN: ${RETENTION_PURGE_DRY_RUN:-true}
+      RETENTION_PURGE_INTERVAL_SECONDS: ${RETENTION_PURGE_INTERVAL_SECONDS:-3600}
     depends_on:
       <<: *appdeps
       minio: { condition: service_started }

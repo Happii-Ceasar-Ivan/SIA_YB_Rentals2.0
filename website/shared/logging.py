@@ -234,6 +234,18 @@ class JsonFormatter(logging.Formatter):
         return json.dumps(out, default=str)
 
 
+class StripQueryFilter(logging.Filter):
+    """uvicorn's access line carries the full request target. Drop the query string so search terms
+    (customer names, RA 10173) never reach the logs. `--no-access-log` is not enough: the root handler
+    makes uvicorn think the access logger is active again."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        a = record.args
+        if isinstance(a, tuple) and len(a) >= 3 and isinstance(a[2], str) and "?" in a[2]:
+            record.args = a[:2] + (a[2].split("?", 1)[0] + "?[query removed]",) + a[3:]
+        return True
+
+
 def setup_logging(service: str, level: int = logging.INFO) -> None:
     handler = logging.StreamHandler(sys.stdout)
     handler.setFormatter(JsonFormatter(service))
@@ -245,6 +257,7 @@ def setup_logging(service: str, level: int = logging.INFO) -> None:
         lg = logging.getLogger(name)
         lg.handlers[:] = []
         lg.propagate = True
+    logging.getLogger("uvicorn.access").addFilter(StripQueryFilter())
     # aio_pika/aiormq are chatty at DEBUG only; keep defaults.
 
 
