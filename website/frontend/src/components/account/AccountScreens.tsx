@@ -46,8 +46,8 @@ import "./account.css";
 type ReservationGroup = "upcoming" | "active" | "past";
 
 const GROUPS: { key: ReservationGroup; label: string; empty: string }[] = [
-  { key: "upcoming", label: "Upcoming", empty: "No upcoming bookings." },
   { key: "active", label: "Active", empty: "No active bookings." },
+  { key: "upcoming", label: "Upcoming", empty: "No upcoming bookings." },
   { key: "past", label: "Past", empty: "No past bookings." },
 ];
 
@@ -390,9 +390,12 @@ export function LicenceAccountScreen() {
                 accept="image/jpeg,image/png,image/webp"
                 onChange={(e) => setFile(e.currentTarget.files?.[0] ?? null)}
                 aria-invalid={errors.file ? true : undefined}
+                aria-describedby={errors.file ? "ac-licence-file-err" : undefined}
               />
               {errors.file && (
-                <span className="yu-field-error">{errors.file}</span>
+                <span id="ac-licence-file-err" className="yu-field-error">
+                  {errors.file}
+                </span>
               )}
               <span className="yu-hint">JPEG, PNG or WebP; up to 5 MB.</span>
             </div>

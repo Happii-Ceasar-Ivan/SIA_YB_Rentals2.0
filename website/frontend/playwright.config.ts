@@ -19,17 +19,18 @@ export default defineConfig({
       port: 3100,
       reuseExistingServer: true,
       timeout: 300_000,
+      env: { NEXT_PUBLIC_USE_MOCKS: "true" },
     },
   ],
   projects: [
     {
       name: "dev",
-      testIgnore: /offline\.spec\.ts/,
+      testIgnore: /(offline|\.prod)\.spec\.ts/,
       use: { ...devices["Desktop Chrome"], baseURL: "http://localhost:3000" },
     },
     {
       name: "prod",
-      testMatch: /offline\.spec\.ts/,
+      testMatch: /(offline|\.prod)\.spec\.ts/,
       use: { ...devices["Desktop Chrome"], baseURL: "http://localhost:3100" },
     },
   ],

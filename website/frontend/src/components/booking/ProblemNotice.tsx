@@ -6,13 +6,15 @@ import "./booking.css";
 // appears after an action.
 export function ProblemNotice({
   title,
+  id,
   children,
 }: {
   title: string;
+  id?: string;
   children?: ReactNode;
 }) {
   return (
-    <div className="problem" role="alert">
+    <div id={id} className="problem" role="alert">
       <p>
         <strong>{title}</strong>
       </p>

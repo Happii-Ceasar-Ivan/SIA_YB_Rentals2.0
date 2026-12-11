@@ -244,7 +244,7 @@ function BoardSection({
           tabIndex={0}
           aria-label={`${title} list`}
         >
-          <table className="desk-table">
+          <table className="desk-table desk-table--stack">
             <thead>
               <tr>
                 <th scope="col">Vehicle</th>
@@ -276,37 +276,37 @@ function BoardSection({
                   : null;
                 return (
                   <tr key={row.rental_id ?? `${kind}-${index}`}>
-                    <td>
+                    <td data-label="Vehicle">
                       <strong>{row.plate ?? "Plate unavailable"}</strong>
                       <span className="desk-cell-secondary">
                         {row.vehicle_class?.replaceAll("_", " ") ??
                           "Class unavailable"}
                       </span>
                     </td>
-                    <td>
+                    <td data-label="Time">
                       {timeLabel(kind === "pickup" ? row.start : row.end)}
                     </td>
-                    <td>
+                    <td data-label="Status">
                       <span
                         className={`desk-status is-${(row.status ?? "unknown").toLowerCase()}`}
                       >
                         {row.status ?? "Status unavailable"}
                       </span>
                     </td>
-                    <td>
+                    <td data-label="PMS">
                       <PmsChip
                         maintenance={pms}
                         outsideBranch={row.pickup_branch !== branch}
                       />
                     </td>
                     {kind === "overdue" && (
-                      <td className="desk-numeric">
+                      <td data-label="Late" className="desk-numeric">
                         {typeof row.hours_late_so_far === "number"
                           ? `${row.hours_late_so_far} h`
                           : "—"}
                       </td>
                     )}
-                    <td>
+                    <td data-label="Action">
                       {action && (
                         <Link className="desk-row-action" href={action.href}>
                           {action.label}

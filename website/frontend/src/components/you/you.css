@@ -155,8 +155,8 @@
 }
 .yu-check input {
   flex: none;
-  width: 1.4rem;
-  height: 1.4rem;
+  width: 1.5rem;
+  height: 1.5rem;
   accent-color: var(--ink);
 }
 .yu-check input[aria-invalid="true"] {

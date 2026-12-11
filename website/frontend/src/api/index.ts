@@ -12,6 +12,13 @@ let mockModule: Promise<typeof import("./mock")> | undefined;
  * e2e hooks. Also used by the in-app TEST gateway page (/mock-gateway/[token]).
  */
 export function loadMock(): Promise<typeof import("./mock")> {
+  // Inline env test (same rule as mocksOn) so the bundler can drop the dynamic import below
+  // from production builds that have mocks off.
+  if (
+    process.env.NODE_ENV === "production" &&
+    process.env.NEXT_PUBLIC_USE_MOCKS !== "true"
+  )
+    return Promise.reject(new Error("Mocks are off"));
   if (!useMocks) return Promise.reject(new Error("Mocks are off"));
   mockModule ??= import("./mock").then((mock) => {
     if (typeof window !== "undefined") {

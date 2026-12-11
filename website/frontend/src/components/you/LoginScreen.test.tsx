@@ -91,6 +91,19 @@ describe("LoginScreen", () => {
     expect(h.replace).not.toHaveBeenCalled();
   });
 
+  it("marks email and password invalid and points them at the alert", async () => {
+    h.signIn.mockRejectedValue(problem(401));
+    render(<LoginScreen />);
+    const user = await fill();
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    const alert = await screen.findByRole("alert");
+    for (const name of ["Email", "Password"]) {
+      const input = screen.getByLabelText(name);
+      expect(input).toHaveAttribute("aria-invalid", "true");
+      expect(input).toHaveAttribute("aria-describedby", alert.id);
+    }
+  });
+
   it("asks for the 6-digit code when the server does, then sends it", async () => {
     h.signIn
       .mockRejectedValueOnce(problem(401, { mfa_required: true }))

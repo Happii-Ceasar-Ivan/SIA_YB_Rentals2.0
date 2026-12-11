@@ -196,7 +196,7 @@ export function DlqScreen() {
           className="desk-table-wrap"
           tabIndex={0}
         >
-          <table className="desk-table">
+          <table className="desk-table desk-table--stack">
             <caption className="sr-only">Dead-letter queues</caption>
             <thead>
               <tr>
@@ -210,11 +210,13 @@ export function DlqScreen() {
             <tbody>
               {queues.items.map((row, i) => (
                 <tr key={row.queue ?? i}>
-                  <th scope="row" translate="no">
+                  <th scope="row" translate="no" data-label="Queue">
                     {row.queue ?? "Not given"}
                   </th>
-                  <td className="admin-amber">{row.depth ?? "Not given"}</td>
-                  <td>
+                  <td className="admin-amber" data-label="Messages">
+                    {row.depth ?? "Not given"}
+                  </td>
+                  <td data-label="Action">
                     {row.queue && (
                       <button
                         aria-label={`View messages in ${row.queue}`}

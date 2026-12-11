@@ -136,6 +136,17 @@ describe("SearchScreen", () => {
     expect(push).not.toHaveBeenCalled();
   });
 
+  it("announces the return-before-pick-up message in a live region", () => {
+    render(
+      <SearchScreen
+        query={{ ...base, start: "2027-01-18T09:00", end: "2027-01-15T09:00" }}
+      />,
+    );
+    expect(
+      screen.getByText(/Your return is before your pick-up/),
+    ).toHaveAttribute("aria-live", "polite");
+  });
+
   it("the return picker offers no day before pick-up", async () => {
     const user = userEvent.setup();
     render(<SearchScreen query={{ ...base, end: "" }} />);

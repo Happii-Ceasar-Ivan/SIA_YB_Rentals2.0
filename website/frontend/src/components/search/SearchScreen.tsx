@@ -118,7 +118,7 @@ export function SearchScreen({ query }: { query: SearchQuery }) {
             Free cars
           </h2>
           {!complete && (
-            <p className="bk-plain">
+<p className="bk-plain" aria-live="polite">
               {start && end
                 ? "Your return is before your pick-up. Change a date to see the free cars."
                 : "Choose your pick-up and return dates to see the free cars."}
