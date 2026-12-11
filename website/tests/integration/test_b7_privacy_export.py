@@ -246,8 +246,8 @@ def test_privacy_summary_counts_a_pending_refund_and_dropoff():
     uid = c["user_id"]
     w = b4.make_ready(cust=c)
     ref = psql(f"SELECT gateway_ref FROM billing.payments WHERE invoice_id = '{w['res']['invoice_id']}'")
-    psql(f"INSERT INTO billing.refunds (invoice_id, payment_gateway_ref, amount, reason) "
-         f"VALUES ('{w['res']['invoice_id']}', '{ref}', 1, 'CANCELLED')")
+    psql(f"INSERT INTO billing.refunds (invoice_id, payment_gateway_ref, amount, reason, last_attempt_at) "   # future: the refund worker skips it
+         f"VALUES ('{w['res']['invoice_id']}', '{ref}', 1, 'CANCELLED', now() + interval '1 hour')")
     assert summary("billing", uid) == 1
     psql(f"UPDATE billing.refunds SET status = 'REFUNDED', refund_ref = 'R-' || gen_random_uuid() "
          f"WHERE invoice_id = '{w['res']['invoice_id']}'")

@@ -151,7 +151,10 @@ def test_refused_409_pending_refund_then_succeeds_once_refunded():
     b4.wait_until(lambda: b4.reservation_state(w["res"]["reservation_id"]) == "COMPLETED", "reservation COMPLETED")
     inv = w["res"]["invoice_id"]
     ref = psql(f"SELECT gateway_ref FROM billing.payments WHERE invoice_id = '{inv}'")
-    psql(f"INSERT INTO billing.refunds (invoice_id, payment_gateway_ref, amount, reason) VALUES ('{inv}', '{ref}', 1, 'CANCELLED')")
+    # last_attempt_at in the future: billing's refund worker (5 s tick) skips this row, so it stays PENDING until
+    # the test completes it. Without it the worker can finish the refund before delete() checks it (flaky 202).
+    psql(f"INSERT INTO billing.refunds (invoice_id, payment_gateway_ref, amount, reason, last_attempt_at) "
+         f"VALUES ('{inv}', '{ref}', 1, 'CANCELLED', now() + interval '1 hour')")
     r = delete(c)
     assert r.status_code == 409 and r.json()["reasons"] == ["UNPAID_INVOICE_OR_REFUND"], r.text
     assert_untouched(c)
