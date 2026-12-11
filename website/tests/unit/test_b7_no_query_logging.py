@@ -16,3 +16,12 @@ def _command(module: str) -> str:
 def test_services_that_receive_name_search_have_no_uvicorn_access_log():
     for module in ("gateway", "customer"):
         assert "--no-access-log" in _command(module), module
+
+
+def test_access_line_drops_the_query_string():
+    import logging
+    from shared.logging import StripQueryFilter
+    rec = logging.LogRecord("uvicorn.access", logging.INFO, "", 0, '%s - "%s %s HTTP/%s" %d',
+                            ("1.2.3.4:5", "GET", "/api/v1/x?q=Maria%20Santos", "1.1", 200), None)
+    StripQueryFilter().filter(rec)
+    assert "Maria" not in rec.getMessage() and "/api/v1/x" in rec.getMessage()
