@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { api, type Branch, type RateCard } from "@/api";
+import { api, type Branch, type RateCard, type Showcase } from "@/api";
 
 export type Loaded<T> =
   | { status: "loading"; data?: undefined; retry: () => void }
@@ -42,3 +42,19 @@ const loadBranches = () => api.branches();
 
 export const useRateCard = (): Loaded<RateCard> => useLoad(loadRates);
 export const useBranches = (): Loaded<Branch[]> => useLoad(loadBranches);
+
+// The showcase is one request per page load: every class dialog shares it. A failure is
+// not kept, so "Try again" asks the server again.
+let showcase: Promise<Showcase> | undefined;
+const loadShowcase = () =>
+  (showcase ??= api.showcase().catch((error: unknown) => {
+    showcase = undefined;
+    throw error;
+  }));
+
+/** Tests only: forget the cached showcase. */
+export const resetShowcaseCache = () => {
+  showcase = undefined;
+};
+
+export const useShowcase = (): Loaded<Showcase> => useLoad(loadShowcase);

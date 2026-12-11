@@ -9,6 +9,7 @@ import { LitNumeral } from "@/components/site/LitNumeral";
 import { LoadProblem } from "@/components/site/LoadProblem";
 import { RATES_ERROR, useRateCard } from "@/components/site/data";
 import { formatPeso } from "@/components/site/format";
+import { ClassViewer } from "@/components/viewer/ClassViewer";
 import type { RateCard } from "@/api";
 import "./fleet.css";
 
@@ -66,6 +67,8 @@ function Foot({ effective }: { effective?: string }) {
 
 function ClassBlock({ item, lit }: { item: ClassRate; lit: boolean }) {
   const { vehicle_class: vc } = item;
+  const [open, setOpen] = useState(false);
+  const expand = useRef<HTMLButtonElement>(null);
   return (
     <article className="fleet-class" aria-labelledby={`fleet-${vc}`}>
       <div className="fleet-class-info">
@@ -84,6 +87,22 @@ function ClassBlock({ item, lit }: { item: ClassRate; lit: boolean }) {
             <dd>{transmissionText(item.transmissions)}</dd>
           </div>
         </dl>
+        <button
+          ref={expand}
+          type="button"
+          className="fleet-expand"
+          aria-haspopup="dialog"
+          onClick={() => setOpen(true)}
+        >
+          Expand <span className="fleet-sr">3D view of {CLASS_NAME[vc]}</span>
+        </button>
+        {open && (
+          <ClassViewer
+            vehicleClass={vc}
+            opener={expand}
+            onClose={() => setOpen(false)}
+          />
+        )}
       </div>
       <div className="fleet-price">
         <div className="fleet-rate">

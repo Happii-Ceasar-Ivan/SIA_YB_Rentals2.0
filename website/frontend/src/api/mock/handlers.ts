@@ -36,6 +36,7 @@ import {
   PMS_INTERVAL_KM,
   PMS_WARNING_KM,
   makeRateCard,
+  mockLookOf,
   type MockUser,
 } from "./fixtures";
 import {
@@ -1058,8 +1059,29 @@ export const handlers: Record<string, Handler> = {
         vehicle_class: v.vehicle_class,
         branch: v.branch,
         daily_rate: DAILY_RATE[v.vehicle_class],
+        ...mockLookOf(v.id),
       }));
     return ok({ start, end, count: vehicles.length, vehicles });
+  },
+
+  // Public list of sample cars for the 3D viewer (spec 1.1.0-3d): five fields, cars with a look only.
+  "GET /vehicles/showcase": (ctx) => {
+    const cars = ctx.state.vehicles
+      .filter((v) => v.status !== "RETIRED")
+      .flatMap((v) => {
+        const { look_code, paint_color, condition } = mockLookOf(v.id);
+        if (!look_code || !paint_color || !condition) return [];
+        return [
+          {
+            plate: v.plate,
+            vehicle_class: v.vehicle_class,
+            look_code,
+            paint_color,
+            condition,
+          },
+        ];
+      });
+    return ok({ label: "sample cars", count: cars.length, cars });
   },
 
   "POST /quotes": (ctx) => {

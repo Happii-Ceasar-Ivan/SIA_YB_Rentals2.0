@@ -25,6 +25,8 @@ const iso = z.string(); // ISO 8601 with offset (A-23)
 const branchCode = z.enum(BRANCH_CODES);
 const vehicleClass = z.enum(VEHICLE_CLASSES);
 const fuel = z.enum(FUEL_LEVELS);
+const paintColor = z.enum(["white", "silver", "black", "grey", "red", "blue"]);
+const carCondition = z.enum(["like_new", "some_wear", "rough"]);
 
 export const ProblemSchema = z.looseObject({
   type: z.string(),
@@ -122,10 +124,32 @@ export const AvailabilityResponseSchema = z.object({
       vehicle_class: vehicleClass,
       branch: branchCode,
       daily_rate: money,
+      // 3D look (spec 1.1.0-3d). Display only; null when the car has no 3D model.
+      look_code: z.string().nullable(),
+      paint_color: paintColor.nullable(),
+      condition: carCondition.nullable(),
     }),
   ),
 });
 export type AvailabilityResponse = z.infer<typeof AvailabilityResponseSchema>;
+
+// GET /vehicles/showcase (spec 1.1.0-3d, public): the sample cars for the 3D viewer.
+// Exactly these five fields per car. It says nothing about what is free to rent.
+export const ShowcaseSchema = z.object({
+  label: z.string(),
+  count: z.number(),
+  cars: z.array(
+    z.object({
+      plate: z.string(),
+      vehicle_class: vehicleClass,
+      look_code: z.string(),
+      paint_color: paintColor,
+      condition: carCondition,
+    }),
+  ),
+});
+export type Showcase = z.infer<typeof ShowcaseSchema>;
+export type ShowcaseCar = Showcase["cars"][number];
 
 // Quote and reservation lines. Build labels from `code` (+ from/to). A DROPOFF line with
 // amount null is "to be set": shown, never added (D-27).

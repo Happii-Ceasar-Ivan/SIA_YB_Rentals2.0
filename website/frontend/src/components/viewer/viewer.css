@@ -1,0 +1,154 @@
+/* 3D viewer dialog and stage. Tokens only (src/styles/tokens.css). */
+.vw {
+  width: min(56rem, calc(100% - 2 * var(--s-4)));
+  max-height: calc(100dvh - 2 * var(--s-4));
+  margin: auto;
+  padding: var(--s-5);
+  overflow-y: auto;
+  border: 1px solid var(--seam);
+  border-radius: var(--r-panel);
+  background: var(--pylon-face);
+  color: var(--ink);
+}
+.vw[open] {
+  display: grid;
+  gap: var(--s-4);
+}
+.vw::backdrop {
+  background: color-mix(in srgb, var(--tyre) 72%, transparent);
+}
+.vw-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s-4);
+}
+.vw-head h2 {
+  margin: 0;
+  font: 700 var(--type-title-size) / 1.1 var(--font-sign);
+  text-transform: uppercase;
+  text-wrap: balance;
+}
+.vw-close,
+.cv-reset,
+.vw-chip {
+  min-height: var(--target-min);
+  padding: 0 var(--s-4);
+  border: 1px solid var(--control-edge);
+  border-radius: var(--r-control);
+  background: var(--white);
+  color: var(--ink);
+  font: 700 var(--type-sign-label-size) / 1.1 var(--font-sign);
+  text-transform: uppercase;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.vw-close:focus-visible,
+.cv-reset:focus-visible,
+.vw-chip:focus-visible,
+.cv-model:focus-within {
+  outline: 3px solid var(--ink);
+  outline-offset: 2px;
+}
+.vw-plain {
+  margin: 0;
+  padding: var(--s-6) 0;
+  color: var(--ink-muted);
+}
+.vw-note {
+  margin: 0;
+  color: var(--ink-muted);
+}
+
+/* stage: the model, with the plate as a text label beside it */
+.cv {
+  display: grid;
+  gap: var(--s-3);
+}
+.cv-stage {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  max-height: 60dvh;
+  width: 100%;
+  border-radius: var(--r-panel);
+  background: var(--pylon-face-shade);
+  overflow: hidden;
+}
+@media (max-width: 600px) {
+  .cv-stage {
+    aspect-ratio: 4 / 3;
+  }
+}
+.cv-model {
+  display: block;
+  width: 100%;
+  height: 100%;
+  --poster-color: transparent;
+}
+.cv-status {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  color: var(--ink-muted);
+  pointer-events: none;
+}
+.cv-plate {
+  position: absolute;
+  left: var(--s-3);
+  bottom: var(--s-3);
+  margin: 0;
+  padding: var(--s-1) var(--s-3);
+  border: 1px solid var(--ink);
+  border-radius: var(--r-plate);
+  background: var(--white);
+  font: 700 var(--type-sign-label-size) / 1.2 var(--font-sign);
+  letter-spacing: 0.06em;
+}
+.cv-plate-key {
+  color: var(--ink-muted);
+  font-size: 0.85em;
+  text-transform: uppercase;
+}
+.cv-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+}
+.cv-hint {
+  margin: 0;
+  max-width: 60ch;
+  color: var(--ink-muted);
+}
+.cv-fallback {
+  padding: var(--s-4) 0;
+}
+.cv-problem {
+  margin: 0;
+  font-weight: 600;
+}
+.cv-poster {
+  width: 100%;
+  max-height: 40dvh;
+  object-fit: contain;
+}
+
+/* chips: plate, colour and condition in words */
+.vw-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  padding: var(--s-1);
+}
+.vw-chip {
+  font-size: 0.95rem;
+  text-transform: none;
+}
+.vw-chip[aria-pressed="true"] {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--pylon-face);
+}

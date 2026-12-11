@@ -351,6 +351,8 @@ export type {
   Vehicle,
   VehicleList,
   AvailabilityResponse,
+  Showcase,
+  ShowcaseCar,
   QuoteLine,
   Quote,
   ReservationCreated,

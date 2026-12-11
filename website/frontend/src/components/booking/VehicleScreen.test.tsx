@@ -12,6 +12,8 @@ import type { SearchQuery } from "@/components/search/search-query";
 import { VehicleScreen } from "./VehicleScreen";
 import { reviewHref, retryWait } from "./vehicle-query";
 
+vi.mock("@google/model-viewer", () => ({}));
+
 let status: "unknown" | "anonymous" | "authenticated" = "anonymous";
 vi.mock("@/api/session/useSession", () => ({
   useSession: () => ({ status }),
@@ -50,6 +52,9 @@ const free = (ids: number[]) => ({
     vehicle_class: "ECONOMY_SEDAN" as const,
     branch: "QC" as const,
     daily_rate: 1500,
+    look_code: null,
+    paint_color: null,
+    condition: null,
   })),
 });
 
@@ -69,7 +74,10 @@ const problem = (status: number, title: string, retry?: number) =>
 beforeEach(() => {
   status = "anonymous";
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 describe("VehicleScreen", () => {
   it("asks the server with +08:00 dates and shows its lines and total", async () => {
@@ -229,6 +237,53 @@ describe("VehicleScreen", () => {
       screen.getByText("We need your pick-up and return dates."),
     ).toBeVisible();
     await waitFor(() => expect(spy).not.toHaveBeenCalled());
+  });
+
+  it("shows View in 3D with this car's look and plate, and none for a car without a look", async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(
+      (() => ({})) as never,
+    );
+    vi.stubGlobal(
+      "Image",
+      class {
+        onload: (() => void) | null = null;
+        set src(_url: string) {
+          queueMicrotask(() => this.onload?.());
+        }
+      },
+    );
+    const withLook = free([1]);
+    withLook.vehicles[0] = {
+      ...withLook.vehicles[0],
+      look_code: "sedan-red-some_wear",
+      paint_color: "red",
+      condition: "some_wear",
+    } as never;
+    const user = userEvent.setup();
+    const spy = stub(quote);
+    spy.mockClear();
+    vi.spyOn(api, "availability").mockResolvedValue(withLook);
+    const { unmount } = render(<VehicleScreen id={1} query={query} />);
+    await user.click(await screen.findByRole("button", { name: "View in 3D" }));
+    const dialog = screen.getByRole("dialog", {
+      name: "Economy Sedan YB-0001 in 3D",
+    });
+    expect(
+      await screen.findByText("YB-0001", { selector: ".cv-plate" }),
+    ).toBeVisible();
+    await waitFor(() =>
+      expect(dialog.querySelector("model-viewer")).not.toBeNull(),
+    );
+    expect(dialog.querySelector("model-viewer")).toHaveAttribute(
+      "src",
+      "/models/cars/sedan-red-some_wear.glb",
+    );
+    unmount();
+
+    stub(quote); // availability now has look_code null
+    render(<VehicleScreen id={1} query={query} />);
+    await screen.findByText("Rental, 3 days");
+    expect(screen.queryByRole("button", { name: "View in 3D" })).toBeNull();
   });
 
   it("retryWait words", () => {

@@ -30,6 +30,7 @@ import {
   QuoteSchema,
   RateCardSchema,
   RatesScheduledSchema,
+  ShowcaseSchema,
   ReleaseResultSchema,
   RentalListSchema,
   RentalSchema,
@@ -198,6 +199,15 @@ export const ENDPOINTS: readonly EndpointRow[] = [
     "B0 gateway",
     200,
     AvailabilityResponseSchema,
+  ),
+  row(
+    "showcase",
+    "GET",
+    "/vehicles/showcase",
+    "LIVE",
+    "B0 gateway",
+    200,
+    ShowcaseSchema,
   ),
   row(
     "reserve",

@@ -8,6 +8,7 @@ import type {
   AuditQuery,
   AvailabilityQuery,
   AvailabilityResponse,
+  Showcase,
   Branch,
   BranchBookingsQuery,
   BranchCode,
@@ -308,6 +309,7 @@ export function createApiClient({
     quote: (body: QuoteRequest) => call<Quote>("quote", { body }),
     availability: (query: AvailabilityQuery) =>
       call<AvailabilityResponse>("availability", { query: q(query) }),
+    showcase: () => call<Showcase>("showcase"),
     reserve: (body: ReserveRequest, idempotencyKey: string) =>
       call<ReservationCreated>("reserve", { body, idempotencyKey }),
     myReservations: () =>

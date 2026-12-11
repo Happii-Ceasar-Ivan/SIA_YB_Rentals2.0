@@ -2,6 +2,7 @@
 // - Page navigations: network first; when the network fails, show the cached /offline page.
 // - Everything else: straight to the network. Nothing else is cached.
 // - Never touches /api/ (prices, availability and personal data are always live).
+// - 3D models and backgrounds (/models/) are not precached: only /offline is. The browser's own HTTP cache serves them.
 const CACHE = "yb-offline-v1";
 const OFFLINE_URL = "/offline";
 

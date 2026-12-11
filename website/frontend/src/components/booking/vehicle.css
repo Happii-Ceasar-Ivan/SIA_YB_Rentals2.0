@@ -294,3 +294,7 @@
 .vd-bar-line {
   width: 100%;
 }
+
+.vd-view3d {
+  margin: var(--s-3) 0;
+}

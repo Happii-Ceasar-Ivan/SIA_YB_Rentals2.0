@@ -149,6 +149,43 @@ export function makeVehicles(): Vehicle[] {
   });
 }
 
+/**
+ * 3D look per mock vehicle id (real codes from spec 1.1.0-3d). Car 7 has none, like a car
+ * staff add later: no 3D model, no View in 3D button, not in the showcase.
+ */
+const MOCK_LOOK_BY_ID: Record<number, string> = {
+  1: "sedan-white-like_new",
+  2: "sedan-silver-some_wear",
+  3: "sedan-red-some_wear",
+  4: "sedan-blue-rough",
+  5: "sedan-black-like_new",
+  6: "suv-white-like_new",
+  8: "suv-grey-like_new",
+  9: "suv-white-rough",
+  10: "van-white-like_new",
+  11: "van-grey-some_wear",
+  12: "van-white-rough",
+};
+
+type Paint = "white" | "silver" | "black" | "grey" | "red" | "blue";
+type Condition = "like_new" | "some_wear" | "rough";
+
+/** Look fields for a vehicle id; all null when the car has no look. Code is `class-paint-condition`. */
+export function mockLookOf(id: number): {
+  look_code: string | null;
+  paint_color: Paint | null;
+  condition: Condition | null;
+} {
+  const code = MOCK_LOOK_BY_ID[id];
+  if (!code) return { look_code: null, paint_color: null, condition: null };
+  const [, paint, ...rest] = code.split("-");
+  return {
+    look_code: code,
+    paint_color: paint as Paint,
+    condition: rest.join("-") as Condition,
+  };
+}
+
 export interface MockUser {
   user_id: string;
   email: string;
