@@ -115,6 +115,12 @@ export const DLQ_QUEUES = [
   "booking.payment.q.dlq",
   "booking.fleet.q.dlq",
   "billing.booking.q.dlq",
+  // Added by backend B7-6c (services/notification/main.py DLQS). The spec's path enum
+  // still lists eight; the real stack lists and accepts all twelve (A-49).
+  "booking.customer.q.dlq",
+  "billing.customer.q.dlq",
+  "rental.customer.q.dlq",
+  "notification.customer.q.dlq",
 ] as const;
 export type DlqQueue = (typeof DLQ_QUEUES)[number];
 

@@ -619,7 +619,7 @@ describe("dead-letter queues and reports (B5)", () => {
   it("lists depths, peeks without removing, and replay removes one message", async () => {
     as("u-it-1");
     const depths = await api.dlqQueues();
-    expect(depths.items).toHaveLength(8); // every queue in the spec's enum
+    expect(depths.items).toHaveLength(12); // the spec's eight plus the four *.customer.q.dlq (A-49)
     expect(
       depths.items?.find((i) => i.queue === "rental.booking.q.dlq")?.depth,
     ).toBe(2);
